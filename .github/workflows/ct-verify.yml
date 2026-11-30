@@ -17,7 +17,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CALIPER_VERSION: 0.4.0
+  CALIPER_VERSION: 0.4.2
 
 permissions:
   contents: read

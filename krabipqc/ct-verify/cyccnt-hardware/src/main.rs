@@ -11,7 +11,7 @@ use krabi_caliper::report::Field;
 use krabi_caliper::stack::{StackProbe, paint_cortex_m_runtime};
 use krabi_caliper::suite::{PairedSuite, PairedSuiteConfig, PairedSuiteFields};
 use krabipqc::ml_kem_512;
-use stm32f4xx_hal::{pac, prelude::*};
+use stm32f4xx_hal::{pac, prelude::*, rcc::Config};
 
 const TRIALS: usize = 4;
 // Timing regression bound, not a statistical CT gate.  Decaps timing varies
@@ -113,8 +113,8 @@ fn main() -> ! {
     let mut peripherals = cortex_m::Peripherals::take().unwrap();
     let device = pac::Peripherals::take().unwrap();
     // Derive hclk_hz from the HAL so the reported frequency matches configuration.
-    let clocks = device.RCC.constrain().cfgr.sysclk(30.MHz()).freeze();
-    let hclk_hz = clocks.hclk().raw() as u64;
+    let rcc = device.RCC.freeze(Config::hsi().sysclk(30.MHz()));
+    let hclk_hz = rcc.clocks.hclk().raw() as u64;
     let mut platform =
         DwtMeasurementPlatform::enable(&mut peripherals.DCB, &mut peripherals.DWT, Some(hclk_hz))
             .unwrap();
