@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  # PRs key on the PR number, pushes on the branch. Outside main a newer run
-  # cancels the one in flight; on main runs finish and only queued ones are
-  # superseded.
+  # Every merge to main keeps its run, so each merged state gets a result
+  # (a newer merge still replaces a run that is only queued). Elsewhere only
+  # the latest push matters.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
