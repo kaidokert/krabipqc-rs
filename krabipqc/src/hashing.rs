@@ -2,20 +2,22 @@
 //! helpers needed by ML-KEM (FIPS 203's H and G respectively).
 //!
 //! Under `--cfg krabipqc_stub_hashing` (set through `RUSTFLAGS`) all
-//! functions return zero-filled output instead of calling sha3, so LTO
-//! drops sha3 from the archive. The panic-free audit builds this way to
-//! keep sha3/keccak's internal panic sites out of its call graph.
+//! functions return zero-filled output instead of calling sha3 or shake, so
+//! LTO drops them from the archive. The panic-free audit builds this way
+//! to keep their internal panic sites out of its call graph.
 
 #[cfg(not(krabipqc_stub_hashing))]
 use sha3::digest::{ExtendableOutput, FixedOutput, Update, XofReader};
 #[cfg(not(krabipqc_stub_hashing))]
-use sha3::{Sha3_256, Sha3_512, Shake128, Shake256};
+use sha3::{Sha3_256, Sha3_512};
+#[cfg(not(krabipqc_stub_hashing))]
+use shake::{Shake128, Shake256};
 
-// ── Real implementations (sha3 backend) ─────────────────────────────────────
+// ── Real implementations (sha3 and shake) ───────────────────────────────────
 
 /// A simple streaming SHAKE-128 absorber/squeezer.
 #[cfg(not(krabipqc_stub_hashing))]
-pub struct Shake128Stream(sha3::Shake128Reader);
+pub struct Shake128Stream(shake::Shake128Reader);
 
 #[cfg(not(krabipqc_stub_hashing))]
 impl Shake128Stream {
@@ -37,7 +39,7 @@ impl Shake128Stream {
 
 /// A simple streaming SHAKE-256 absorber/squeezer.
 #[cfg(not(krabipqc_stub_hashing))]
-pub struct Shake256Stream(sha3::Shake256Reader);
+pub struct Shake256Stream(shake::Shake256Reader);
 
 #[cfg(not(krabipqc_stub_hashing))]
 impl Shake256Stream {
@@ -96,7 +98,8 @@ pub fn sha3_512(inputs: &[&[u8]]) -> [u8; 64] {
 }
 
 // ── Stub implementations (cfg krabipqc_stub_hashing) ────────────────────────
-// Zero-filled output; sha3 is never called so its panic sites are unreachable.
+// Zero-filled output; sha3 and shake are never called, so their panic sites
+// are unreachable.
 
 /// Stub SHAKE-128 stream: squeeze produces zero bytes.
 #[cfg(krabipqc_stub_hashing)]
