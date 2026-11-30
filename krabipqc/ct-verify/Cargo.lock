@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "krabipqc"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "const-num-traits",
  "const-oid",
