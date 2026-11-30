@@ -15,14 +15,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: riscv-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs key on the PR number, pushes on the branch. Outside main a newer run
+  # cancels the one in flight; on main runs finish and only queued ones are
+  # superseded.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   riscv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -39,7 +42,7 @@ jobs:
           qemu-system-riscv32 --version
 
       - name: Cache cargo-bloat binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-bloat
           key: ${{ runner.os }}-cargo-bloat-v1
@@ -50,7 +53,7 @@ jobs:
             cargo install cargo-bloat --locked
           fi
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
