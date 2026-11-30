@@ -3,7 +3,7 @@
 # so the pinned deterministic release profile applies to every harness
 # build without affecting krabipqc's own --release builds.
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "ct-fixtures",
     "ct-ctgrind",
