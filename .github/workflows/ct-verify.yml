@@ -68,7 +68,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ct-ctgrind-${{ matrix.runner }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/ct-verify/Cargo.lock', 'krabipqc/Cargo.toml') }}
+          key: ct-ctgrind-${{ matrix.runner }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/Cargo.toml') }}
           restore-keys: ct-ctgrind-${{ matrix.runner }}-
       - name: Build ct-ctgrind
         working-directory: krabipqc/ct-verify
@@ -115,7 +115,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ct-asm-${{ matrix.target }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/ct-verify/Cargo.lock', 'krabipqc/Cargo.toml') }}
+          key: ct-asm-${{ matrix.target }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/Cargo.toml') }}
           restore-keys: ct-asm-${{ matrix.target }}-
       - name: Assembly gate
         working-directory: krabipqc/ct-verify
@@ -149,7 +149,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/bin/cargo-krabi-caliper
-          key: ct-panic-${{ env.CALIPER_VERSION }}-${{ matrix.target }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/ct-verify/Cargo.lock', 'krabipqc/Cargo.toml') }}
+          key: ct-panic-${{ env.CALIPER_VERSION }}-${{ matrix.target }}-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/Cargo.toml') }}
           restore-keys: ct-panic-${{ env.CALIPER_VERSION }}-${{ matrix.target }}-
       - name: Install krabi-caliper CLI
         run: |
