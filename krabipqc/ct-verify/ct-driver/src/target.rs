@@ -69,8 +69,10 @@ const COMMON: &[(&str, &str)] = &[
     ("basic_mont::wide_redc_ct", basic_mont!("12wide_redc_ct")),
     ("basic_mont::wide_montgomery_mul_acc_ct", basic_mont!("26wide_montgomery_mul_acc_ct")),
     ("basic_mont::accumulate_high_half_carry_ct", basic_mont!("29accumulate_high_half_carry_ct")),
-    ("keccak::p1600", r"6keccak5p1600$"),
-    ("keccak::keccak_p<u64>", r"6keccak8keccak_pyE"),
+    ("keccak::keccak_p<u64, 24>", r"6keccak8backends4soft8keccak_pyKj18_E"),
+    ("<u64 as LaneSize>::rotate_left", r"6keccak8backends4softyNtB\w*_8LaneSize11rotate_left$"),
+    ("SpongeCursor<136>::absorb_u64_le", r"13sponge_cursorINtB\w*_12SpongeCursorKj88_E13absorb_u64_leKj19_E"),
+    ("Sha3_512::finalize_into", r"4sha3NtB\w*_8Sha3_512NtCs\w+_6digest11FixedOutput13finalize_into$"),
     ("subtle::black_box<u8>", r"6subtle9black_boxhECs\w+_8krabipqc$"),
 ];
 
@@ -99,6 +101,11 @@ const Z_ONLY: &[(&str, &str)] = &[
     ("subtle::ct_lt<u32>", r"6subtle16ConstantTimeLess5ct_ltCs\w+_8krabipqc$"),
     ("subtle::ct_eq<u32>", r"6subtlemNtB\w*_14ConstantTimeEq5ct_eq$"),
     ("subtle::Choice::not", r"6subtleNtB\w*_6ChoiceNtNtNtCs\w+_4core3ops3bit3Not3not$"),
+    ("Shake<136>::pad", r"5shakeINtB\w*_5ShakeKj88_E3pad"),
+    ("Shake<168>::pad", r"5shakeINtB\w*_5ShakeKja8_E3pad"),
+    ("SpongeCursor<72>::set_pos", r"13sponge_cursorINtB\w*_12SpongeCursorKj48_E7set_pos"),
+    ("SpongeCursor<136>::set_pos", r"13sponge_cursorINtB\w*_12SpongeCursorKj88_E7set_pos"),
+    ("SpongeCursor<168>::set_pos", r"13sponge_cursorINtB\w*_12SpongeCursorKja8_E7set_pos"),
 ];
 
 /// Negative controls, last in each list; a count of zero means the gate
@@ -126,7 +133,10 @@ struct Target {
 ///   accumulator and never branches on it;
 /// - the flag of the unrolled K = 2 outer loops (1 on entry, then 0);
 /// - `Result` discriminants of the internal decoding and sampling calls;
-/// - public lengths in the sponge (`Shake*Stream`, `sha3_512`, `keccak_p`);
+/// - the sponge's cursor position and input/output lengths against the
+///   rate (`Shake*Stream`, `sha3_512`, `absorb_u64_le`, `set_pos`);
+/// - `keccak_p`'s round and lane loops, and its bound check on an index
+///   read from the constant `PI` table;
 /// - rejection sampling of matrix A in `sample_ntt` from the public seed ρ;
 /// - `subtle`'s `ct_lt` bit-smearing loop (counter seeded at 1, doubling to
 ///   the constant 32), inlined into `wide_redc_ct` and
@@ -142,40 +152,40 @@ const TARGETS: &[Target] = &[
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 64, 2, 17, 16, 3, 17, 9, 4, 6, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 0, 3, 0, 2, 2],
-        z: &[1, 28, 2, 9, 7, 3, 7, 5, 3, 5, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 0, 3, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 2, 2],
+        s: &[1, 64, 2, 12, 12, 3, 2, 5, 4, 6, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        z: &[1, 28, 2, 13, 13, 8, 1, 10, 3, 5, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
         triple: "thumbv7m-none-eabi",
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 64, 2, 17, 16, 3, 17, 9, 4, 6, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 0, 3, 0, 2, 2],
-        z: &[1, 28, 2, 9, 7, 3, 7, 5, 3, 5, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 0, 3, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 2, 2],
+        s: &[1, 64, 2, 12, 12, 3, 2, 5, 4, 6, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        z: &[1, 28, 2, 13, 13, 8, 1, 10, 3, 5, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
         triple: "thumbv6m-none-eabi",
         priority: 2,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 70, 2, 17, 15, 5, 16, 11, 6, 7, 10, 10, 14, 20, 9, 7, 3, 6, 2, 0, 0, 3, 0, 2, 2],
-        z: &[1, 35, 2, 10, 7, 3, 7, 5, 3, 5, 6, 6, 13, 16, 8, 5, 3, 0, 0, 0, 0, 3, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 2, 2],
+        s: &[1, 70, 2, 12, 12, 3, 2, 5, 6, 7, 10, 10, 14, 20, 9, 7, 3, 6, 2, 0, 13, 2, 11, 2, 0, 2, 2],
+        z: &[1, 35, 2, 13, 13, 8, 1, 10, 3, 5, 6, 6, 13, 16, 8, 5, 3, 0, 0, 0, 14, 2, 12, 2, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 0, 0, 1, 1, 1, 2, 2],
     },
     Target {
         triple: "riscv32imc-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[1, 64, 2, 17, 15, 5, 16, 11, 7, 8, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 0, 3, 0, 2, 2],
-        z: &[1, 42, 3, 10, 9, 3, 9, 5, 5, 7, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 0, 4, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 3, 2],
+        s: &[1, 64, 2, 12, 12, 3, 2, 5, 7, 8, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[1, 42, 3, 17, 17, 8, 2, 10, 5, 7, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
     Target {
         triple: "riscv32imac-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[1, 64, 2, 17, 15, 5, 16, 11, 7, 8, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 0, 3, 0, 2, 2],
-        z: &[1, 42, 3, 10, 9, 3, 9, 5, 5, 7, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 0, 4, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 3, 2],
+        s: &[1, 64, 2, 12, 12, 3, 2, 5, 7, 8, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[1, 42, 3, 17, 17, 8, 2, 10, 5, 7, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
 ];
 

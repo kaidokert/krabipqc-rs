@@ -2,9 +2,9 @@
 //!
 //! The fixture symbols only copy their inputs and call into the library, so
 //! the gate pins the functions decaps actually runs: every `krabipqc`,
-//! `modmath`, `subtle` and `keccak` symbol reachable from
-//! `ct_fix__mlkem_decaps__512`. Each must match exactly one symbol and carry
-//! exactly its calibrated number of conditional branches.
+//! `modmath`, `subtle`, `sha3`, `shake`, `sponge-cursor` and `keccak`
+//! symbol reachable from `ct_fix__mlkem_decaps__512`. Each must match exactly
+//! one symbol and carry exactly its calibrated number of conditional branches.
 //!
 //! Which functions stay out of line depends on the opt-level ("s" inlines
 //! the field and subtle helpers that "z" keeps separate), so the symbol set
