@@ -23,7 +23,7 @@ parameter sets scale up proportionally.
 |------------------------------|----------------:|----------------:|-------------:|-------------:|
 | ML-DSA-44 verify             |        13.9 KiB |       21 372 B  |    16.7 KiB  |    21 380 B  |
 | ML-DSA-44 sign (`lowmem`)    |        15.9 KiB |       67 964 B  |    19.6 KiB  |    67 940 B  |
-| ML-KEM-512 decaps            |        16.1 KiB |       21 948 B  |    20.3 KiB  |    21 924 B  |
+| ML-KEM-512 decaps            |        15.8 KiB |       21 924 B  |    20.1 KiB  |    21 892 B  |
 
 Default sign peak is ~80 KiB stack; `lowmem` re-derives NTT vectors per retry
 to bring it down to ~68 KiB at the cost of extra cycles on rejection.

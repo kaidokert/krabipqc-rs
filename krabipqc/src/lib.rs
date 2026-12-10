@@ -307,14 +307,15 @@ pub enum SignError<E> {
 }
 
 /// Error returned by the RNG-driven entry points on each per-set facade:
-/// [`ml_dsa_44::keygen`], [`ml_kem_512::keygen`], [`ml_kem_512::encaps`],
-/// and their `-65` / `-87` / `-768` / `-1024` equivalents.
+/// [`ml_dsa_44::keygen`], [`ml_kem_512::encaps`], and their `-65` / `-87`
+/// / `-768` / `-1024` equivalents.
 ///
 /// * [`RandError::Rng`] — the RNG returned an error while sampling the
 ///   random input. `E` is the RNG's own error type.
-/// * [`RandError::Encode`] — a structural buffer / codec mismatch.
-///   Unreachable in practice once the per-set facade has pinned all
-///   buffer sizes via const generics; surfaced rather than panicked.
+/// * [`RandError::Encode`] — from ML-KEM encaps, an `ek` that fails the
+///   FIPS 203 §7.2 modulus check. From ML-DSA, a structural buffer / codec
+///   mismatch: unreachable in practice once the per-set facade has pinned
+///   all buffer sizes via const generics; surfaced rather than panicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RandError<E> {

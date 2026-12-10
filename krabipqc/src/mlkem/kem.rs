@@ -2,91 +2,76 @@
 //! via the Fujisaki-Okamoto transform.
 //!
 //! Internal API (`*_internal`) takes the random inputs as parameters
-//! so the result is deterministic — what NIST ACVP tests.
+//! so the result is deterministic — what NIST ACVP tests. Keys and
+//! ciphertexts arrive as typed [`layout`](crate::mlkem::layout) views,
+//! so only the encapsulation-key modulus check can fail.
 
 use const_num_traits::Personality;
 use subtle::{Choice, ConditionallySelectable};
+use zerocopy::IntoBytes;
 use zeroize::Zeroizing;
 
 use crate::encoding::EncodeError;
 use crate::field_ext::FieldExt;
 use crate::hashing::{sha3_256, sha3_512, shake256};
 use crate::mlkem::encoding::ek_modulus_check;
+use crate::mlkem::layout::{Ciphertext, DecapsKey, EncapsKey, Halves};
 use crate::mlkem::params::{Params, SS_BYTES};
 use crate::mlkem::pke;
 
 /// ML-KEM.KeyGen_internal (Alg 16), generic over personality `P`.
-pub fn keygen_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
+pub(crate) fn keygen_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
     params: &Params<K, DU, DV>,
     d: &[u8; 32],
     z: &[u8; 32],
-    ek_out: &mut [u8],
-    dk_out: &mut [u8],
-) -> Result<(), EncodeError>
-where
+    ek_out: &mut EncapsKey<K>,
+    dk_out: &mut DecapsKey<K>,
+) where
     P: Personality + FieldExt<P>,
 {
-    if ek_out.len() != params.ek_bytes || dk_out.len() != params.dk_bytes {
-        return Err(EncodeError::BufferTooSmall);
-    }
-
-    let dk_pke_len = 384 * K;
-    let dk_pke_slot = dk_out
-        .get_mut(..dk_pke_len)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    pke::keygen_impl::<K, P>(params.eta1, d, ek_out, dk_pke_slot)?;
-
-    let ek_off = dk_pke_len;
-    let h_off = ek_off + params.ek_bytes;
-    let z_off = h_off + 32;
-    let ek_slot = dk_out
-        .get_mut(ek_off..ek_off + params.ek_bytes)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    ek_slot.copy_from_slice(ek_out);
-    let h = sha3_256(&[ek_out]);
-    let h_slot = dk_out
-        .get_mut(h_off..h_off + 32)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    h_slot.copy_from_slice(&h);
-    let z_slot = dk_out
-        .get_mut(z_off..z_off + 32)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    z_slot.copy_from_slice(z);
-    Ok(())
+    pke::keygen_impl::<K, P>(params.eta1, d, ek_out, &mut dk_out.s_hat);
+    dk_out.ek.t_hat = ek_out.t_hat;
+    dk_out.ek.rho = ek_out.rho;
+    dk_out.h_ek = sha3_256(&[ek_out.as_bytes()]);
+    dk_out.z = *z;
 }
 
 /// ML-KEM.Encaps_internal (Alg 17), generic over personality `P`.
-pub fn encaps_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
+/// Fails only if `ek` does not pass the FIPS 203 §7.2 modulus check.
+pub(crate) fn encaps_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
     params: &Params<K, DU, DV>,
-    ek: &[u8],
+    ek: &EncapsKey<K>,
     m: &[u8; 32],
     ss_out: &mut [u8; SS_BYTES],
-    ct_out: &mut [u8],
+    ct_out: &mut Ciphertext<K, DU, DV>,
 ) -> Result<(), EncodeError>
 where
     P: Personality + FieldExt<P>,
 {
-    if ek.len() != params.ek_bytes || ct_out.len() != params.ct_bytes {
-        return Err(EncodeError::BufferTooSmall);
-    }
+    ek_modulus_check(&ek.t_hat)?;
+    encaps_checked_impl::<K, DU, DV, P>(params, ek, m, ss_out, ct_out);
+    Ok(())
+}
 
-    // FIPS 203 §7.2 encapsulation-key modulus check on the t_hat
-    // portion of ek (first 384*K bytes). Rejects non-canonical
-    // encodings with coefficients ≥ q.
-    let t_hat_bytes = ek.get(..384 * K).ok_or(EncodeError::BufferTooSmall)?;
-    ek_modulus_check::<K>(t_hat_bytes)?;
-
-    let h_ek = sha3_256(&[ek]);
-    // g_out splits into (ss, r): both are secret-derived; Zeroizing both
-    // matches decaps_internal_impl's hygiene.
+/// [`encaps_internal_impl`] for an `ek` that already passed the modulus
+/// check: one from keygen, or one validated when it was imported.
+pub(crate) fn encaps_checked_impl<const K: usize, const DU: usize, const DV: usize, P>(
+    params: &Params<K, DU, DV>,
+    ek: &EncapsKey<K>,
+    m: &[u8; 32],
+    ss_out: &mut [u8; SS_BYTES],
+    ct_out: &mut Ciphertext<K, DU, DV>,
+) where
+    P: Personality + FieldExt<P>,
+{
+    let h_ek = sha3_256(&[ek.as_bytes()]);
+    // (K, r) = G(m || H(ek)): both halves are secret.
     let g_out = Zeroizing::new(sha3_512(&[m, &h_ek]));
-    let ss_src = g_out.get(..32).ok_or(EncodeError::BufferTooSmall)?;
-    ss_out.copy_from_slice(ss_src);
-    let mut r = Zeroizing::new([0u8; 32]);
-    let r_src = g_out.get(32..).ok_or(EncodeError::BufferTooSmall)?;
-    r.copy_from_slice(r_src);
+    let g_halves: &Halves = zerocopy::transmute_ref!(&*g_out);
+    *ss_out = g_halves.a;
+    let r = Zeroizing::new(g_halves.b);
 
-    pke::encrypt_impl::<K, DU, DV, P>(params, ek, m, &r, ct_out)
+    pke::encrypt_impl::<K, DU, DV, P>(params, ek, m, &r, ct_out);
 }
 
 /// ML-KEM.Decaps_internal (Alg 18), generic over personality `P`.
@@ -94,55 +79,32 @@ where
 /// Final shared-secret selection between `K'` (success) and `K_bar`
 /// (implicit reject) is constant-time regardless of `P`; only the
 /// upstream NTT-domain arithmetic is what `P` selects.
-pub fn decaps_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
+pub(crate) fn decaps_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
     params: &Params<K, DU, DV>,
-    dk: &[u8],
-    ct: &[u8],
+    dk: &DecapsKey<K>,
+    ct: &Ciphertext<K, DU, DV>,
     ss_out: &mut [u8; SS_BYTES],
-) -> Result<(), EncodeError>
-where
+) where
     P: Personality + FieldExt<P>,
 {
-    if dk.len() != params.dk_bytes || ct.len() != params.ct_bytes {
-        return Err(EncodeError::BufferTooSmall);
-    }
-
-    let dk_pke_len = 384 * K;
-    let dk_pke = dk.get(..dk_pke_len).ok_or(EncodeError::BufferTooSmall)?;
-    let ek_pke = dk
-        .get(dk_pke_len..dk_pke_len + params.ek_bytes)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    let h_ek = dk
-        .get(dk_pke_len + params.ek_bytes..dk_pke_len + params.ek_bytes + 32)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    let z = dk
-        .get(dk_pke_len + params.ek_bytes + 32..)
-        .ok_or(EncodeError::BufferTooSmall)?;
-
     // FO transient state below is secret-mixed; Zeroizing-wrapped so it
     // doesn't survive past decaps return.
     let mut m_prime = Zeroizing::new([0u8; 32]);
-    pke::decrypt_impl::<K, DU, DV, P>(dk_pke, ct, &mut m_prime)?;
+    pke::decrypt_impl::<K, DU, DV, P>(&dk.s_hat, ct, &mut m_prime);
 
-    let g_out = Zeroizing::new(sha3_512(&[&*m_prime, h_ek]));
-    let mut k_prime = Zeroizing::new([0u8; 32]);
-    let mut r_prime = Zeroizing::new([0u8; 32]);
-    // panic-audit: copy_from_slice would panic on length mismatch; zip+skip is unconditionally panic-free.
-    for (k, g) in k_prime.iter_mut().zip(g_out.iter()) {
-        *k = *g;
-    }
-    for (r, g) in r_prime.iter_mut().zip(g_out.iter().skip(32)) {
-        *r = *g;
-    }
+    let g_out = Zeroizing::new(sha3_512(&[&*m_prime, &dk.h_ek]));
+    let g_halves: &Halves = zerocopy::transmute_ref!(&*g_out);
+    let k_prime = Zeroizing::new(g_halves.a);
+    let r_prime = Zeroizing::new(g_halves.b);
 
     let mut k_bar = Zeroizing::new([0u8; 32]);
-    shake256(&[z, ct], &mut *k_bar);
+    shake256(&[&dk.z, ct.as_bytes()], &mut *k_bar);
 
     // FO re-encrypt and constant-time compare: encodes each u row and v into
     // a one-polynomial scratch buffer and XORs it against ct, accumulating a
     // single diff byte. Avoids buffering the full re-encrypted ciphertext
     // (up to 1568 bytes).
-    let eq = pke::encrypt_compare_impl::<K, DU, DV, P>(params, ek_pke, &m_prime, &r_prime, ct)?;
+    let eq = pke::encrypt_compare_impl::<K, DU, DV, P>(params, &dk.ek, &m_prime, &r_prime, ct);
     // Through `Choice`, which `subtle` keeps opaque to the optimizer. LLVM
     // saw that the bare 0x00/0xFF mask picks one of two buffers and loaded
     // from a secret-selected address instead of masking the bytes.
@@ -150,7 +112,6 @@ where
     for i in 0..32 {
         ss_out[i] = u8::conditional_select(&k_bar[i], &k_prime[i], accept);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -158,21 +119,60 @@ mod tests {
     use super::*;
     use crate::mlkem::params::{ML_KEM_512, ML_KEM_768, ML_KEM_1024};
     use const_num_traits::{Ct, Nct};
+    use zerocopy::FromZeros;
+
+    struct Keys<const K: usize> {
+        ek: EncapsKey<K>,
+        dk: DecapsKey<K>,
+    }
+
+    fn keygen<const K: usize, const DU: usize, const DV: usize, P>(
+        params: &Params<K, DU, DV>,
+        d: &[u8; 32],
+        z: &[u8; 32],
+    ) -> Keys<K>
+    where
+        P: Personality + FieldExt<P>,
+    {
+        let mut keys = Keys {
+            ek: EncapsKey::new_zeroed(),
+            dk: DecapsKey::new_zeroed(),
+        };
+        keygen_internal_impl::<K, DU, DV, P>(params, d, z, &mut keys.ek, &mut keys.dk);
+        keys
+    }
+
+    fn encaps<const K: usize, const DU: usize, const DV: usize, P>(
+        params: &Params<K, DU, DV>,
+        ek: &EncapsKey<K>,
+        m: &[u8; 32],
+    ) -> ([u8; SS_BYTES], Ciphertext<K, DU, DV>)
+    where
+        P: Personality + FieldExt<P>,
+    {
+        let mut ss = [0u8; SS_BYTES];
+        let mut ct = Ciphertext::new_zeroed();
+        encaps_internal_impl::<K, DU, DV, P>(params, ek, m, &mut ss, &mut ct).unwrap();
+        (ss, ct)
+    }
+
+    fn decaps<const K: usize, const DU: usize, const DV: usize, P>(
+        params: &Params<K, DU, DV>,
+        dk: &DecapsKey<K>,
+        ct: &Ciphertext<K, DU, DV>,
+    ) -> [u8; SS_BYTES]
+    where
+        P: Personality + FieldExt<P>,
+    {
+        let mut ss = [0u8; SS_BYTES];
+        decaps_internal_impl::<K, DU, DV, P>(params, dk, ct, &mut ss);
+        ss
+    }
 
     fn roundtrip<const K: usize, const DU: usize, const DV: usize>(params: &Params<K, DU, DV>) {
-        let d = [0xAAu8; 32];
-        let z = [0xBBu8; 32];
-        let mut ek = vec![0u8; params.ek_bytes];
-        let mut dk = vec![0u8; params.dk_bytes];
-        keygen_internal_impl::<K, DU, DV, Nct>(params, &d, &z, &mut ek, &mut dk).unwrap();
-
-        let m = [0xC5u8; 32];
-        let mut ss_enc = [0u8; SS_BYTES];
-        let mut ct = vec![0u8; params.ct_bytes];
-        encaps_internal_impl::<K, DU, DV, Nct>(params, &ek, &m, &mut ss_enc, &mut ct).unwrap();
-
-        let mut ss_dec = [0u8; SS_BYTES];
-        decaps_internal_impl::<K, DU, DV, Nct>(params, &dk, &ct, &mut ss_dec).unwrap();
+        let keys = keygen::<K, DU, DV, Nct>(params, &[0xAA; 32], &[0xBB; 32]);
+        let (ss_enc, ct) = encaps::<K, DU, DV, Nct>(params, &keys.ek, &[0xC5; 32]);
+        let ss_dec = decaps::<K, DU, DV, Nct>(params, &keys.dk, &ct);
         assert_eq!(ss_dec, ss_enc, "shared secret mismatch");
     }
 
@@ -191,59 +191,37 @@ mod tests {
         roundtrip(&ML_KEM_1024);
     }
 
-    #[test]
-    fn decaps_rejects_overlong_ct() {
-        let params = &ML_KEM_768;
-        let d = [9u8; 32];
-        let z = [10u8; 32];
-        let mut ek = vec![0u8; params.ek_bytes];
-        let mut dk = vec![0u8; params.dk_bytes];
-        keygen_internal_impl::<3, 10, 4, Nct>(params, &d, &z, &mut ek, &mut dk).unwrap();
-
-        let mut ss = [0u8; SS_BYTES];
-        let mut ct = vec![0u8; params.ct_bytes];
-        encaps_internal_impl::<3, 10, 4, Nct>(params, &ek, &[11u8; 32], &mut ss, &mut ct).unwrap();
-        ct.push(0xAA);
-
-        let mut bogus = [0u8; SS_BYTES];
-        assert_eq!(
-            decaps_internal_impl::<3, 10, 4, Nct>(params, &dk, &ct, &mut bogus),
-            Err(EncodeError::BufferTooSmall)
-        );
-    }
-
     /// Load-bearing for routing the per-set facade through `Ct` without
     /// diverging on output bytes.
     fn cross_personality_equiv<const K: usize, const DU: usize, const DV: usize>(
         params: &Params<K, DU, DV>,
     ) {
-        let d = [0x5Au8; 32];
-        let z = [0xA5u8; 32];
-        let mut ek_nct = vec![0u8; params.ek_bytes];
-        let mut dk_nct = vec![0u8; params.dk_bytes];
-        let mut ek_ct = vec![0u8; params.ek_bytes];
-        let mut dk_ct = vec![0u8; params.dk_bytes];
-        keygen_internal_impl::<K, DU, DV, Nct>(params, &d, &z, &mut ek_nct, &mut dk_nct).unwrap();
-        keygen_internal_impl::<K, DU, DV, Ct>(params, &d, &z, &mut ek_ct, &mut dk_ct).unwrap();
-        assert_eq!(ek_nct, ek_ct, "ek Nct/Ct mismatch");
-        assert_eq!(dk_nct, dk_ct, "dk Nct/Ct mismatch");
+        let (d, z) = ([0x5A; 32], [0xA5; 32]);
+        let nct = keygen::<K, DU, DV, Nct>(params, &d, &z);
+        let ct_keys = keygen::<K, DU, DV, Ct>(params, &d, &z);
+        assert_eq!(
+            nct.ek.as_bytes(),
+            ct_keys.ek.as_bytes(),
+            "ek Nct/Ct mismatch"
+        );
+        assert_eq!(
+            nct.dk.as_bytes(),
+            ct_keys.dk.as_bytes(),
+            "dk Nct/Ct mismatch"
+        );
 
-        let m = [0x6Cu8; 32];
-        let mut ss_enc_nct = [0u8; SS_BYTES];
-        let mut ss_enc_ct = [0u8; SS_BYTES];
-        let mut ct_nct = vec![0u8; params.ct_bytes];
-        let mut ct_ct = vec![0u8; params.ct_bytes];
-        encaps_internal_impl::<K, DU, DV, Nct>(params, &ek_nct, &m, &mut ss_enc_nct, &mut ct_nct)
-            .unwrap();
-        encaps_internal_impl::<K, DU, DV, Ct>(params, &ek_ct, &m, &mut ss_enc_ct, &mut ct_ct)
-            .unwrap();
-        assert_eq!(ct_nct, ct_ct, "ciphertext Nct/Ct mismatch");
+        let m = [0x6C; 32];
+        let (ss_enc_nct, ct_nct) = encaps::<K, DU, DV, Nct>(params, &nct.ek, &m);
+        let (ss_enc_ct, ct_ct) = encaps::<K, DU, DV, Ct>(params, &ct_keys.ek, &m);
+        assert_eq!(
+            ct_nct.as_bytes(),
+            ct_ct.as_bytes(),
+            "ciphertext Nct/Ct mismatch"
+        );
         assert_eq!(ss_enc_nct, ss_enc_ct, "encaps ss Nct/Ct mismatch");
 
-        let mut ss_dec_nct = [0u8; SS_BYTES];
-        let mut ss_dec_ct = [0u8; SS_BYTES];
-        decaps_internal_impl::<K, DU, DV, Nct>(params, &dk_nct, &ct_nct, &mut ss_dec_nct).unwrap();
-        decaps_internal_impl::<K, DU, DV, Ct>(params, &dk_ct, &ct_ct, &mut ss_dec_ct).unwrap();
+        let ss_dec_nct = decaps::<K, DU, DV, Nct>(params, &nct.dk, &ct_nct);
+        let ss_dec_ct = decaps::<K, DU, DV, Ct>(params, &ct_keys.dk, &ct_ct);
         assert_eq!(ss_dec_nct, ss_dec_ct, "decaps ss Nct/Ct mismatch");
         assert_eq!(ss_dec_nct, ss_enc_nct, "encaps/decaps disagree (Nct)");
     }
@@ -269,19 +247,15 @@ mod tests {
     #[test]
     fn encaps_rejects_non_canonical_ek() {
         let params = &ML_KEM_768;
-        let d = [4u8; 32];
-        let z = [5u8; 32];
-        let mut ek = vec![0u8; params.ek_bytes];
-        let mut dk = vec![0u8; params.dk_bytes];
-        keygen_internal_impl::<3, 10, 4, Nct>(params, &d, &z, &mut ek, &mut dk).unwrap();
-
-        ek[0] = 0xFF;
-        ek[1] = (ek[1] & 0xF0) | 0x0F;
+        let mut keys = keygen::<3, 10, 4, Nct>(params, &[4; 32], &[5; 32]);
+        let first = &mut keys.ek.t_hat[0][0];
+        first[0] = 0xFF;
+        first[1] = (first[1] & 0xF0) | 0x0F;
 
         let mut ss = [0u8; SS_BYTES];
-        let mut ct = vec![0u8; params.ct_bytes];
+        let mut ct = Ciphertext::new_zeroed();
         assert_eq!(
-            encaps_internal_impl::<3, 10, 4, Nct>(params, &ek, &[6u8; 32], &mut ss, &mut ct),
+            encaps_internal_impl::<3, 10, 4, Nct>(params, &keys.ek, &[6; 32], &mut ss, &mut ct),
             Err(EncodeError::NotCanonical)
         );
     }
@@ -289,24 +263,16 @@ mod tests {
     #[test]
     fn decaps_rejects_corrupted_ct() {
         let params = &ML_KEM_768;
-        let d = [1u8; 32];
         let z = [2u8; 32];
-        let mut ek = vec![0u8; params.ek_bytes];
-        let mut dk = vec![0u8; params.dk_bytes];
-        keygen_internal_impl::<3, 10, 4, Nct>(params, &d, &z, &mut ek, &mut dk).unwrap();
-
-        let mut ss_enc = [0u8; SS_BYTES];
-        let mut ct = vec![0u8; params.ct_bytes];
-        encaps_internal_impl::<3, 10, 4, Nct>(params, &ek, &[3u8; 32], &mut ss_enc, &mut ct)
-            .unwrap();
+        let keys = keygen::<3, 10, 4, Nct>(params, &[1; 32], &z);
+        let (ss_enc, mut ct) = encaps::<3, 10, 4, Nct>(params, &keys.ek, &[3; 32]);
 
         // should yield the implicit-rejection key J(z || c), not the
         // original shared secret.
-        ct[0] ^= 1;
-        let mut ss_dec = [0u8; SS_BYTES];
-        decaps_internal_impl::<3, 10, 4, Nct>(params, &dk, &ct, &mut ss_dec).unwrap();
+        ct.u[0][0][0] ^= 1;
+        let ss_dec = decaps::<3, 10, 4, Nct>(params, &keys.dk, &ct);
         let mut k_bar = [0u8; SS_BYTES];
-        shake256(&[&z, &ct], &mut k_bar);
+        shake256(&[&z, ct.as_bytes()], &mut k_bar);
         assert_eq!(ss_dec, k_bar);
         assert_ne!(ss_dec, ss_enc);
     }

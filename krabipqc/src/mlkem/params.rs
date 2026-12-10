@@ -63,77 +63,33 @@ impl Eta {
 pub struct Params<const K: usize, const DU: usize, const DV: usize> {
     pub eta1: Eta,
     pub eta2: Eta,
-    pub ek_bytes: usize,
-    pub dk_bytes: usize,
-    pub ct_bytes: usize,
 }
 
 /// Shared-secret length (always 32 bytes).
 pub const SS_BYTES: usize = 32;
 
-const fn ek_bytes(k: usize) -> usize {
-    32 + 384 * k
-}
-const fn dk_bytes(k: usize) -> usize {
-    // dk_PKE (384*k) + ek (32 + 384*k) + H(ek) (32) + z (32)
-    384 * k + ek_bytes(k) + 32 + 32
-}
-const fn ct_bytes(k: usize, du: usize, dv: usize) -> usize {
-    32 * (du * k + dv)
-}
-
 /// ML-KEM-512 (k=2, eta1=3, eta2=2, du=10, dv=4).
 pub const ML_KEM_512: Params<2, 10, 4> = Params {
     eta1: Eta::Three,
     eta2: Eta::Two,
-    ek_bytes: ek_bytes(2),
-    dk_bytes: dk_bytes(2),
-    ct_bytes: ct_bytes(2, 10, 4),
 };
 
 /// ML-KEM-768 (k=3, eta1=2, eta2=2, du=10, dv=4).
 pub const ML_KEM_768: Params<3, 10, 4> = Params {
     eta1: Eta::Two,
     eta2: Eta::Two,
-    ek_bytes: ek_bytes(3),
-    dk_bytes: dk_bytes(3),
-    ct_bytes: ct_bytes(3, 10, 4),
 };
 
 /// ML-KEM-1024 (k=4, eta1=2, eta2=2, du=11, dv=5).
 pub const ML_KEM_1024: Params<4, 11, 5> = Params {
     eta1: Eta::Two,
     eta2: Eta::Two,
-    ek_bytes: ek_bytes(4),
-    dk_bytes: dk_bytes(4),
-    ct_bytes: ct_bytes(4, 11, 5),
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use modmath::basic;
-
-    #[test]
-    fn sizes_512() {
-        assert_eq!(ML_KEM_512.ek_bytes, 800);
-        assert_eq!(ML_KEM_512.dk_bytes, 1632);
-        assert_eq!(ML_KEM_512.ct_bytes, 768);
-    }
-
-    #[test]
-    fn sizes_768() {
-        assert_eq!(ML_KEM_768.ek_bytes, 1184);
-        assert_eq!(ML_KEM_768.dk_bytes, 2400);
-        assert_eq!(ML_KEM_768.ct_bytes, 1088);
-    }
-
-    #[test]
-    fn sizes_1024() {
-        assert_eq!(ML_KEM_1024.ek_bytes, 1568);
-        assert_eq!(ML_KEM_1024.dk_bytes, 3168);
-        assert_eq!(ML_KEM_1024.ct_bytes, 1568);
-    }
 
     #[test]
     fn zeta_is_primitive_256th_root() {

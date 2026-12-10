@@ -9,18 +9,20 @@
 //!   with `P` ∈ {[`MlDsa44`], [`MlDsa65`], [`MlDsa87`]}.
 //!
 //! Trait methods route through the corresponding [`crate::ml_kem_512`] /
-//! [`crate::ml_dsa_44`] / etc. facades. Infallible trait paths cross a
-//! structurally-unreachable `EncodeError` arm via `.expect` so a
-//! mismatched const-generic pinning surfaces loudly in debug.
+//! [`crate::ml_dsa_44`] / etc. facades. The ML-KEM paths cannot fail once
+//! an `Ek` or `Dk` exists, since construction runs the modulus check. The
+//! infallible ML-DSA trait paths cross a structurally-unreachable
+//! `EncodeError` arm via `.expect` so a mismatched const-generic pinning
+//! surfaces loudly in debug.
 
 use core::fmt;
 use core::marker::PhantomData;
 
 use hybrid_array::ArraySize;
 use kem::common::array::{Array, sizes};
-use kem::common::typenum::{Unsigned, consts::U32};
+use kem::common::typenum::consts::U32;
 use kem::{
-    Decapsulator, Encapsulate, Generate, Kem, KeyExport, KeyInit, KeySizeUser, TryDecapsulate,
+    Decapsulate, Decapsulator, Encapsulate, Generate, Kem, KeyExport, KeyInit, KeySizeUser,
     TryKeyInit,
 };
 use rand_core::{CryptoRng, TryCryptoRng};
@@ -57,24 +59,21 @@ pub trait MlKemParams:
     type CtSize: ArraySize + PartialEq + Eq;
 
     #[doc(hidden)]
-    fn kem_keygen(
-        d: &[u8; 32],
-        z: &[u8; 32],
-    ) -> Result<(Array<u8, Self::EkSize>, Array<u8, Self::DkSize>), crate::EncodeError>;
+    fn kem_keygen(d: &[u8; 32], z: &[u8; 32])
+    -> (Array<u8, Self::EkSize>, Array<u8, Self::DkSize>);
+    /// Encapsulates to an `ek` that passed the modulus check.
     #[doc(hidden)]
     fn kem_encaps(
         ek: &Array<u8, Self::EkSize>,
         m: &[u8; 32],
-    ) -> Result<(Array<u8, U32>, Array<u8, Self::CtSize>), crate::EncodeError>;
+    ) -> (Array<u8, U32>, Array<u8, Self::CtSize>);
     #[doc(hidden)]
-    fn kem_decaps(
-        dk: &Array<u8, Self::DkSize>,
-        ct: &Array<u8, Self::CtSize>,
-    ) -> Result<Array<u8, U32>, crate::EncodeError>;
+    fn kem_decaps(dk: &Array<u8, Self::DkSize>, ct: &Array<u8, Self::CtSize>) -> Array<u8, U32>;
     #[doc(hidden)]
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey>;
+    /// The `ek` embedded in `dk`.
     #[doc(hidden)]
-    fn kem_ek_offset() -> usize;
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize>;
 }
 
 /// Sealed trait implemented by the ML-DSA parameter-set marker types
@@ -154,31 +153,25 @@ impl MlKemParams for MlKem512 {
     fn kem_keygen(
         d: &[u8; 32],
         z: &[u8; 32],
-    ) -> Result<(Array<u8, Self::EkSize>, Array<u8, Self::DkSize>), crate::EncodeError> {
-        let (ek, dk) = crate::ml_kem_512::keygen_from_seed(d, z)?;
-        Ok((Array::from(ek), Array::from(dk)))
+    ) -> (Array<u8, Self::EkSize>, Array<u8, Self::DkSize>) {
+        let (ek, dk) = crate::ml_kem_512::keygen_from_seed(d, z);
+        (Array::from(ek), Array::from(dk))
     }
     fn kem_encaps(
         ek: &Array<u8, Self::EkSize>,
         m: &[u8; 32],
-    ) -> Result<(Array<u8, U32>, Array<u8, Self::CtSize>), crate::EncodeError> {
-        let ek_arr: &[u8; crate::ml_kem_512::EK_BYTES] = ek.as_ref();
-        let (ss, ct) = crate::ml_kem_512::encaps_from_seed(ek_arr, m)?;
-        Ok((Array::from(ss), Array::from(ct)))
+    ) -> (Array<u8, U32>, Array<u8, Self::CtSize>) {
+        let (ss, ct) = crate::ml_kem_512::encaps_checked(ek.as_ref(), m);
+        (Array::from(ss), Array::from(ct))
     }
-    fn kem_decaps(
-        dk: &Array<u8, Self::DkSize>,
-        ct: &Array<u8, Self::CtSize>,
-    ) -> Result<Array<u8, U32>, crate::EncodeError> {
-        let dk_arr: &[u8; crate::ml_kem_512::DK_BYTES] = dk.as_ref();
-        let ct_arr: &[u8; crate::ml_kem_512::CT_BYTES] = ct.as_ref();
-        Ok(Array::from(crate::ml_kem_512::decaps(dk_arr, ct_arr)?))
+    fn kem_decaps(dk: &Array<u8, Self::DkSize>, ct: &Array<u8, Self::CtSize>) -> Array<u8, U32> {
+        Array::from(crate::ml_kem_512::decaps(dk.as_ref(), ct.as_ref()))
     }
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
-        crate::mlkem::encoding::ek_modulus_check::<2>(&ek[..384 * 2]).map_err(|_| kem::InvalidKey)
+        crate::ml_kem_512::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_offset() -> usize {
-        768
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
+        Array::from(*crate::ml_kem_512::ek_of(dk.as_ref()))
     }
 }
 
@@ -190,31 +183,25 @@ impl MlKemParams for MlKem768 {
     fn kem_keygen(
         d: &[u8; 32],
         z: &[u8; 32],
-    ) -> Result<(Array<u8, Self::EkSize>, Array<u8, Self::DkSize>), crate::EncodeError> {
-        let (ek, dk) = crate::ml_kem_768::keygen_from_seed(d, z)?;
-        Ok((Array::from(ek), Array::from(dk)))
+    ) -> (Array<u8, Self::EkSize>, Array<u8, Self::DkSize>) {
+        let (ek, dk) = crate::ml_kem_768::keygen_from_seed(d, z);
+        (Array::from(ek), Array::from(dk))
     }
     fn kem_encaps(
         ek: &Array<u8, Self::EkSize>,
         m: &[u8; 32],
-    ) -> Result<(Array<u8, U32>, Array<u8, Self::CtSize>), crate::EncodeError> {
-        let ek_arr: &[u8; crate::ml_kem_768::EK_BYTES] = ek.as_ref();
-        let (ss, ct) = crate::ml_kem_768::encaps_from_seed(ek_arr, m)?;
-        Ok((Array::from(ss), Array::from(ct)))
+    ) -> (Array<u8, U32>, Array<u8, Self::CtSize>) {
+        let (ss, ct) = crate::ml_kem_768::encaps_checked(ek.as_ref(), m);
+        (Array::from(ss), Array::from(ct))
     }
-    fn kem_decaps(
-        dk: &Array<u8, Self::DkSize>,
-        ct: &Array<u8, Self::CtSize>,
-    ) -> Result<Array<u8, U32>, crate::EncodeError> {
-        let dk_arr: &[u8; crate::ml_kem_768::DK_BYTES] = dk.as_ref();
-        let ct_arr: &[u8; crate::ml_kem_768::CT_BYTES] = ct.as_ref();
-        Ok(Array::from(crate::ml_kem_768::decaps(dk_arr, ct_arr)?))
+    fn kem_decaps(dk: &Array<u8, Self::DkSize>, ct: &Array<u8, Self::CtSize>) -> Array<u8, U32> {
+        Array::from(crate::ml_kem_768::decaps(dk.as_ref(), ct.as_ref()))
     }
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
-        crate::mlkem::encoding::ek_modulus_check::<3>(&ek[..384 * 3]).map_err(|_| kem::InvalidKey)
+        crate::ml_kem_768::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_offset() -> usize {
-        1152
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
+        Array::from(*crate::ml_kem_768::ek_of(dk.as_ref()))
     }
 }
 
@@ -226,31 +213,25 @@ impl MlKemParams for MlKem1024 {
     fn kem_keygen(
         d: &[u8; 32],
         z: &[u8; 32],
-    ) -> Result<(Array<u8, Self::EkSize>, Array<u8, Self::DkSize>), crate::EncodeError> {
-        let (ek, dk) = crate::ml_kem_1024::keygen_from_seed(d, z)?;
-        Ok((Array::from(ek), Array::from(dk)))
+    ) -> (Array<u8, Self::EkSize>, Array<u8, Self::DkSize>) {
+        let (ek, dk) = crate::ml_kem_1024::keygen_from_seed(d, z);
+        (Array::from(ek), Array::from(dk))
     }
     fn kem_encaps(
         ek: &Array<u8, Self::EkSize>,
         m: &[u8; 32],
-    ) -> Result<(Array<u8, U32>, Array<u8, Self::CtSize>), crate::EncodeError> {
-        let ek_arr: &[u8; crate::ml_kem_1024::EK_BYTES] = ek.as_ref();
-        let (ss, ct) = crate::ml_kem_1024::encaps_from_seed(ek_arr, m)?;
-        Ok((Array::from(ss), Array::from(ct)))
+    ) -> (Array<u8, U32>, Array<u8, Self::CtSize>) {
+        let (ss, ct) = crate::ml_kem_1024::encaps_checked(ek.as_ref(), m);
+        (Array::from(ss), Array::from(ct))
     }
-    fn kem_decaps(
-        dk: &Array<u8, Self::DkSize>,
-        ct: &Array<u8, Self::CtSize>,
-    ) -> Result<Array<u8, U32>, crate::EncodeError> {
-        let dk_arr: &[u8; crate::ml_kem_1024::DK_BYTES] = dk.as_ref();
-        let ct_arr: &[u8; crate::ml_kem_1024::CT_BYTES] = ct.as_ref();
-        Ok(Array::from(crate::ml_kem_1024::decaps(dk_arr, ct_arr)?))
+    fn kem_decaps(dk: &Array<u8, Self::DkSize>, ct: &Array<u8, Self::CtSize>) -> Array<u8, U32> {
+        Array::from(crate::ml_kem_1024::decaps(dk.as_ref(), ct.as_ref()))
     }
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
-        crate::mlkem::encoding::ek_modulus_check::<4>(&ek[..384 * 4]).map_err(|_| kem::InvalidKey)
+        crate::ml_kem_1024::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_offset() -> usize {
-        1536
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
+        Array::from(*crate::ml_kem_1024::ek_of(dk.as_ref()))
     }
 }
 
@@ -479,10 +460,9 @@ impl<P: MlKemParams> Encapsulate for Ek<P> {
     {
         let mut m = Zeroizing::new([0u8; 32]);
         rand_core::Rng::fill_bytes(rng, &mut *m);
-        // kem_encaps is infallible here: self.ek passed TryKeyInit (modulus check),
-        // and all buffer sizes are pinned by the typenum constants in MlKemParams.
-        let (ss_bytes, ct_bytes) = P::kem_encaps(&self.ek, &m)
-            .expect("kem_encaps infallible: ek validated at construction, buffers pinned");
+        // Every `Ek` passed the modulus check: through TryKeyInit, through
+        // Dk's TryKeyInit for an embedded ek, or as keygen output.
+        let (ss_bytes, ct_bytes) = P::kem_encaps(&self.ek, &m);
         (ct_bytes, ss_bytes)
     }
 }
@@ -496,12 +476,7 @@ impl<P: MlKemParams> KeySizeUser for Dk<P> {
 // `encapsulation_key()` would silently hand out a non-canonical Ek.
 impl<P: MlKemParams> TryKeyInit for Dk<P> {
     fn new(key: &Array<u8, P::DkSize>) -> Result<Self, kem::InvalidKey> {
-        let ek_start = P::kem_ek_offset();
-        let ek_end = ek_start + <P::EkSize as Unsigned>::USIZE;
-        let ek_bytes: Array<u8, P::EkSize> = key
-            .get(ek_start..ek_end)
-            .and_then(|s| s.try_into().ok())
-            .ok_or(kem::InvalidKey)?;
+        let ek_bytes = P::kem_ek_of_dk(key);
         let ek = <Ek<P> as TryKeyInit>::new(&ek_bytes)?;
         Ok(Self {
             sk: Zeroizing::new(key.clone()),
@@ -512,15 +487,11 @@ impl<P: MlKemParams> TryKeyInit for Dk<P> {
 
 impl<P: MlKemParams> Generate for Dk<P> {
     fn try_generate_from_rng<R: TryCryptoRng + ?Sized>(rng: &mut R) -> Result<Self, R::Error> {
-        // structurally-unreachable EncodeError can't flow through R::Error.
         let mut d = Zeroizing::new([0u8; 32]);
         let mut z = Zeroizing::new([0u8; 32]);
         rng.try_fill_bytes(&mut *d)?;
         rng.try_fill_bytes(&mut *z)?;
-        // kem_keygen is infallible on facade-pinned buffer sizes; the trait's R::Error
-        // cannot carry EncodeError, so a breaking where bound would be required to propagate it.
-        let (ek_bytes, sk_bytes) =
-            P::kem_keygen(&d, &z).expect("kem_keygen infallible on facade-pinned buffer sizes");
+        let (ek_bytes, sk_bytes) = P::kem_keygen(&d, &z);
         let ek = Ek { ek: ek_bytes };
         Ok(Self {
             sk: Zeroizing::new(sk_bytes),
@@ -537,12 +508,10 @@ impl<P: MlKemParams> Decapsulator for Dk<P> {
     }
 }
 
-// Only `TryDecapsulate` (not infallible `Decapsulate`) so the facade's
-// structural EncodeError surfaces as an Err rather than a panic.
-impl<P: MlKemParams> TryDecapsulate for Dk<P> {
-    type Error = crate::EncodeError;
-
-    fn try_decapsulate(&self, ct: &Array<u8, P::CtSize>) -> Result<Array<u8, U32>, Self::Error> {
+// A ciphertext that fails the re-encryption check decapsulates to the
+// implicit-rejection key, so there is no error to report.
+impl<P: MlKemParams> Decapsulate for Dk<P> {
+    fn decapsulate(&self, ct: &Array<u8, P::CtSize>) -> Array<u8, U32> {
         P::kem_decaps(&self.sk, ct)
     }
 }
@@ -700,7 +669,7 @@ mod tests {
 
         let mut crng = FixedRng(0x77);
         let (ct, ss_send) = ek.encapsulate_with_rng(&mut crng);
-        let ss_recv = dk.try_decapsulate(&ct).unwrap();
+        let ss_recv = dk.decapsulate(&ct);
         assert_eq!(ss_send, ss_recv);
     }
 
@@ -755,9 +724,9 @@ mod tests {
         let mut rng = FixedRng(0x42);
         let dk_good = Dk::<MlKem512>::try_generate_from_rng(&mut rng).unwrap();
         let mut bytes: Array<u8, sizes::U1632> = *dk_good.sk;
-        // ek starts at MlKem512::kem_ek_offset() = 768; first 12-bit coeff
-        // sits at bytes 768..770.
-        let ek_off = MlKem512::kem_ek_offset();
+        // The embedded ek follows s_hat (2 rows of 384 bytes); its first
+        // 12-bit coefficient sits at bytes 768..770.
+        let ek_off = 768;
         bytes[ek_off] = 0xFF;
         bytes[ek_off + 1] = (bytes[ek_off + 1] & 0xF0) | 0x0F;
         assert!(<Dk<MlKem512> as TryKeyInit>::new(&bytes).is_err());
@@ -781,7 +750,7 @@ mod tests {
         let dk = Dk::<MlKem768>::try_generate_from_rng(&mut rng).unwrap();
         let ek = dk.encapsulation_key().clone();
         let (ct, ss_send) = ek.encapsulate_with_rng(&mut FixedRng(0x77));
-        let ss_recv = dk.try_decapsulate(&ct).unwrap();
+        let ss_recv = dk.decapsulate(&ct);
         assert_eq!(ss_send, ss_recv);
     }
 
@@ -791,7 +760,7 @@ mod tests {
         let dk = Dk::<MlKem1024>::try_generate_from_rng(&mut rng).unwrap();
         let ek = dk.encapsulation_key().clone();
         let (ct, ss_send) = ek.encapsulate_with_rng(&mut FixedRng(0x44));
-        let ss_recv = dk.try_decapsulate(&ct).unwrap();
+        let ss_recv = dk.decapsulate(&ct);
         assert_eq!(ss_send, ss_recv);
     }
 

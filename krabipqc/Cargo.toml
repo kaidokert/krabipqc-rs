@@ -60,6 +60,11 @@ signature = { version = "3", default-features = false, features = ["rand_core"] 
 # the per-set parameter sets.
 hybrid-array = { version = "0.4", features = ["zeroize", "extra-sizes"] }
 
+# Views the per-set byte arrays (ek, dk, ct) as typed layouts of encoded
+# polynomial rows. The casts are size-checked at compile time, so the
+# KEM path has no length checks or error arms left to reach.
+zerocopy = { version = "0.8", default-features = false, features = ["derive"] }
+
 [[example]]
 name = "print_vector"
 required-features = ["acvp"]

@@ -6,10 +6,10 @@
 //! and encaps/keygen consume secret randomness, so a variable-time
 //! REDC finalize is unsafe on every path.
 //!
-//! Every entry returns `Result` so that no internal codec / buffer
-//! mismatch can panic. With the const-pinned buffers allocated here the
-//! Err variant is structurally unreachable for in-tree callers, but the
-//! shape is preserved end-to-end.
+//! The public byte arrays are cast to the typed layouts in
+//! [`crate::mlkem::layout`], with sizes checked at compile time, so key
+//! generation and decapsulation cannot fail. Encapsulation fails only
+//! when `ek` does not pass the FIPS 203 §7.2 modulus check.
 
 macro_rules! per_set {
     ($mod:ident, $params:ident, $k:literal, $du:literal, $dv:literal, $ek:expr, $dk:expr, $ct:expr, $doc:expr) => {
@@ -33,35 +33,86 @@ macro_rules! per_set {
             pub fn keygen_from_seed(
                 d: &[u8; 32],
                 z: &[u8; 32],
-            ) -> Result<([u8; EK_BYTES], [u8; DK_BYTES]), EncodeError> {
+            ) -> ([u8; EK_BYTES], [u8; DK_BYTES]) {
                 let mut ek = [0u8; EK_BYTES];
                 let mut dk = [0u8; DK_BYTES];
-                kem::keygen_internal_impl::<$k, $du, $dv, Ct>(&$params, d, z, &mut ek, &mut dk)?;
-                Ok((ek, dk))
+                kem::keygen_internal_impl::<$k, $du, $dv, Ct>(
+                    &$params,
+                    d,
+                    z,
+                    zerocopy::transmute_mut!(&mut ek),
+                    zerocopy::transmute_mut!(&mut dk),
+                );
+                (ek, dk)
             }
 
             /// Deterministic ML-KEM Encaps (FIPS 203 §7.2 Alg 17).
             /// Takes seed `m`; returns `(shared_secret, ciphertext)`.
             /// Use [`encaps`] when `m` should come from an RNG.
+            ///
+            /// # Errors
+            ///
+            /// [`EncodeError::NotCanonical`] if `ek` encodes a coefficient
+            /// ≥ q (the FIPS 203 §7.2 modulus check).
             pub fn encaps_from_seed(
                 ek: &[u8; EK_BYTES],
                 m: &[u8; 32],
             ) -> Result<([u8; SS_BYTES], [u8; CT_BYTES]), EncodeError> {
                 let mut ss = [0u8; SS_BYTES];
                 let mut ct = [0u8; CT_BYTES];
-                kem::encaps_internal_impl::<$k, $du, $dv, Ct>(&$params, ek, m, &mut ss, &mut ct)?;
+                kem::encaps_internal_impl::<$k, $du, $dv, Ct>(
+                    &$params,
+                    zerocopy::transmute_ref!(ek),
+                    m,
+                    &mut ss,
+                    zerocopy::transmute_mut!(&mut ct),
+                )?;
                 Ok((ss, ct))
             }
 
-            /// ML-KEM Decaps (FIPS 203 §7.3 Alg 18). Deterministic:
-            /// no randomness input.
-            pub fn decaps(
-                dk: &[u8; DK_BYTES],
-                ct: &[u8; CT_BYTES],
-            ) -> Result<[u8; SS_BYTES], EncodeError> {
+            /// [`encaps_from_seed`] for an `ek` that already passed the
+            /// modulus check.
+            pub(crate) fn encaps_checked(
+                ek: &[u8; EK_BYTES],
+                m: &[u8; 32],
+            ) -> ([u8; SS_BYTES], [u8; CT_BYTES]) {
                 let mut ss = [0u8; SS_BYTES];
-                kem::decaps_internal_impl::<$k, $du, $dv, Ct>(&$params, dk, ct, &mut ss)?;
-                Ok(ss)
+                let mut ct = [0u8; CT_BYTES];
+                kem::encaps_checked_impl::<$k, $du, $dv, Ct>(
+                    &$params,
+                    zerocopy::transmute_ref!(ek),
+                    m,
+                    &mut ss,
+                    zerocopy::transmute_mut!(&mut ct),
+                );
+                (ss, ct)
+            }
+
+            /// Checks `ek` against the FIPS 203 §7.2 modulus check.
+            pub(crate) fn ek_check(ek: &[u8; EK_BYTES]) -> Result<(), EncodeError> {
+                let ek: &crate::mlkem::layout::EncapsKey<$k> = zerocopy::transmute_ref!(ek);
+                crate::mlkem::encoding::ek_modulus_check(&ek.t_hat)
+            }
+
+            /// The `ek` embedded in `dk`.
+            pub(crate) fn ek_of(dk: &[u8; DK_BYTES]) -> &[u8; EK_BYTES] {
+                let dk: &crate::mlkem::layout::DecapsKey<$k> = zerocopy::transmute_ref!(dk);
+                zerocopy::transmute_ref!(&dk.ek)
+            }
+
+            /// ML-KEM Decaps (FIPS 203 §7.3 Alg 18). Deterministic:
+            /// no randomness input. A ciphertext that fails the
+            /// re-encryption check yields the implicit-rejection key, not
+            /// an error.
+            pub fn decaps(dk: &[u8; DK_BYTES], ct: &[u8; CT_BYTES]) -> [u8; SS_BYTES] {
+                let mut ss = [0u8; SS_BYTES];
+                kem::decaps_internal_impl::<$k, $du, $dv, Ct>(
+                    &$params,
+                    zerocopy::transmute_ref!(dk),
+                    zerocopy::transmute_ref!(ct),
+                    &mut ss,
+                );
+                ss
             }
 
             /// RNG-driven ML-KEM KeyGen. Draws 64 bytes (`d` and `z`,
@@ -69,12 +120,12 @@ macro_rules! per_set {
             /// RNGs that can fail propagate their error.
             pub fn keygen<R: rand_core::TryCryptoRng + ?Sized>(
                 rng: &mut R,
-            ) -> Result<([u8; EK_BYTES], [u8; DK_BYTES]), RandError<R::Error>> {
+            ) -> Result<([u8; EK_BYTES], [u8; DK_BYTES]), R::Error> {
                 let mut d = Zeroizing::new([0u8; 32]);
                 let mut z = Zeroizing::new([0u8; 32]);
-                rng.try_fill_bytes(&mut *d).map_err(RandError::Rng)?;
-                rng.try_fill_bytes(&mut *z).map_err(RandError::Rng)?;
-                Ok(keygen_from_seed(&d, &z)?)
+                rng.try_fill_bytes(&mut *d)?;
+                rng.try_fill_bytes(&mut *z)?;
+                Ok(keygen_from_seed(&d, &z))
             }
 
             /// RNG-driven ML-KEM Encaps. Draws the 32-byte `m` randomness
@@ -151,17 +202,17 @@ mod tests {
     fn kem_keygen_random_matches_internal() {
         let mut rng = FixedRng { byte: 0x51 };
         let (ek_r, dk_r) = ml_kem_512::keygen(&mut rng).unwrap();
-        let (ek_d, dk_d) = ml_kem_512::keygen_from_seed(&[0x51u8; 32], &[0x51u8; 32]).unwrap();
+        let (ek_d, dk_d) = ml_kem_512::keygen_from_seed(&[0x51u8; 32], &[0x51u8; 32]);
         assert_eq!(ek_r, ek_d);
         assert_eq!(dk_r, dk_d);
     }
 
     #[test]
     fn kem_encaps_random_roundtrip() {
-        let (ek, dk) = ml_kem_512::keygen_from_seed(&[0x51u8; 32], &[0x52u8; 32]).unwrap();
+        let (ek, dk) = ml_kem_512::keygen_from_seed(&[0x51u8; 32], &[0x52u8; 32]);
         let mut rng = FixedRng { byte: 0x53 };
         let (ss_enc, ct) = ml_kem_512::encaps(&ek, &mut rng).unwrap();
-        let ss_dec = ml_kem_512::decaps(&dk, &ct).unwrap();
+        let ss_dec = ml_kem_512::decaps(&dk, &ct);
         assert_eq!(ss_enc, ss_dec);
     }
 }

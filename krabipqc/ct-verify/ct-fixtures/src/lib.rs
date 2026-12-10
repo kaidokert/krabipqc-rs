@@ -53,7 +53,7 @@ pub unsafe extern "C" fn ct_fix__mlkem_decaps__512(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    let ss = ml_kem_512::decaps(&dk, &ct).unwrap_or([0u8; 32]);
+    let ss = ml_kem_512::decaps(&dk, &ct);
     unsafe { *out_ptr = black_box(ss) }
 }
 
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn ct_fix__mlkem_decaps__768(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    let ss = ml_kem_768::decaps(&dk, &ct).unwrap_or([0u8; 32]);
+    let ss = ml_kem_768::decaps(&dk, &ct);
     unsafe { *out_ptr = black_box(ss) }
 }
 
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn ct_fix__mlkem_decaps__1024(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    let ss = ml_kem_1024::decaps(&dk, &ct).unwrap_or([0u8; 32]);
+    let ss = ml_kem_1024::decaps(&dk, &ct);
     unsafe { *out_ptr = black_box(ss) }
 }
 

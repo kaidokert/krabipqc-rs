@@ -43,9 +43,9 @@ fn main() {
     print_arr("SIG", &sig);
 
     // ML-KEM-512 test vector. Deterministic from fixed (d, z, m).
-    let (ek, dk) = ml_kem_512::keygen_from_seed(&KEM_D, &KEM_Z).unwrap();
+    let (ek, dk) = ml_kem_512::keygen_from_seed(&KEM_D, &KEM_Z);
     let (ss_encaps, ct) = ml_kem_512::encaps_from_seed(&ek, &KEM_M).unwrap();
-    let ss_decaps = ml_kem_512::decaps(&dk, &ct).unwrap();
+    let ss_decaps = ml_kem_512::decaps(&dk, &ct);
     assert_eq!(ss_encaps, ss_decaps);
 
     println!("// ML-KEM-512 keygen `d` seed:");
@@ -86,7 +86,7 @@ fn main() {
     print_arr("SIG_87", &sig_87);
 
     // ML-KEM-768 deterministic vector.
-    let (ek_768, dk_768) = ml_kem_768::keygen_from_seed(&KEM_D, &KEM_Z).unwrap();
+    let (ek_768, dk_768) = ml_kem_768::keygen_from_seed(&KEM_D, &KEM_Z);
     let (ss_768, ct_768) = ml_kem_768::encaps_from_seed(&ek_768, &KEM_M).unwrap();
     assert_eq!(ml_kem_768::decaps(&dk_768, &ct_768).unwrap(), ss_768);
     println!("// ML-KEM-768 ek:");
@@ -99,7 +99,7 @@ fn main() {
     print_arr("KEM768_SS", &ss_768);
 
     // ML-KEM-1024 deterministic vector.
-    let (ek_1024, dk_1024) = ml_kem_1024::keygen_from_seed(&KEM_D, &KEM_Z).unwrap();
+    let (ek_1024, dk_1024) = ml_kem_1024::keygen_from_seed(&KEM_D, &KEM_Z);
     let (ss_1024, ct_1024) = ml_kem_1024::encaps_from_seed(&ek_1024, &KEM_M).unwrap();
     assert_eq!(ml_kem_1024::decaps(&dk_1024, &ct_1024).unwrap(), ss_1024);
     println!("// ML-KEM-1024 ek:");

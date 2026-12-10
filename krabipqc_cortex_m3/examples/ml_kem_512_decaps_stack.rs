@@ -8,7 +8,7 @@
 
 use cortex_m_rt::entry;
 use hybrid_array::Array;
-use kem::{TryDecapsulate, TryKeyInit};
+use kem::{Decapsulate, TryKeyInit};
 use krabipqc::{Dk, MlKem512};
 use krabipqc_cortex_m3::test_fixture;
 use krabipqc_cortex_m3::test_vector::{KEM_CT, KEM_DK, KEM_SS};
@@ -17,10 +17,7 @@ fn decaps_and_check() -> bool {
     let Ok(dk) = Dk::<MlKem512>::new(&Array::from(KEM_DK)) else {
         return false;
     };
-    match dk.try_decapsulate(&Array::from(KEM_CT)) {
-        Ok(ss) => *ss == KEM_SS,
-        Err(_) => false,
-    }
+    *dk.decapsulate(&Array::from(KEM_CT)) == KEM_SS
 }
 
 #[entry]

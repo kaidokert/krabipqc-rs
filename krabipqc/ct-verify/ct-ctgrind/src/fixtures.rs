@@ -49,7 +49,7 @@ ctgrind_fixture!(ct_fix__mlkem_decaps__512, {
     let d = [0x11u8; 32];
     let z = [0x22u8; 32];
     let m = [0x33u8; 32];
-    let (ek, dk) = krabipqc::ml_kem_512::keygen_from_seed(&d, &z).unwrap();
+    let (ek, dk) = krabipqc::ml_kem_512::keygen_from_seed(&d, &z);
     let (_ss_enc, ct) = krabipqc::ml_kem_512::encaps_from_seed(&ek, &m).unwrap();
     let mut out = [0u8; 32];
     taint::<u8>(&dk[..DK_PKE]);
@@ -73,7 +73,7 @@ ctgrind_fixture!(ct_fix__mlkem_decaps__768, {
     let d = [0x11u8; 32];
     let z = [0x22u8; 32];
     let m = [0x33u8; 32];
-    let (ek, dk) = krabipqc::ml_kem_768::keygen_from_seed(&d, &z).unwrap();
+    let (ek, dk) = krabipqc::ml_kem_768::keygen_from_seed(&d, &z);
     let (_ss_enc, ct) = krabipqc::ml_kem_768::encaps_from_seed(&ek, &m).unwrap();
     let mut out = [0u8; 32];
     taint::<u8>(&dk[..DK_PKE]);
@@ -97,7 +97,7 @@ ctgrind_fixture!(ct_fix__mlkem_decaps__1024, {
     let d = [0x11u8; 32];
     let z = [0x22u8; 32];
     let m = [0x33u8; 32];
-    let (ek, dk) = krabipqc::ml_kem_1024::keygen_from_seed(&d, &z).unwrap();
+    let (ek, dk) = krabipqc::ml_kem_1024::keygen_from_seed(&d, &z);
     let (_ss_enc, ct) = krabipqc::ml_kem_1024::encaps_from_seed(&ek, &m).unwrap();
     let mut out = [0u8; 32];
     taint::<u8>(&dk[..DK_PKE]);

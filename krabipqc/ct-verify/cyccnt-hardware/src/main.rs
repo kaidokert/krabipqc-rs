@@ -33,12 +33,12 @@ struct DecapsCase {
 
 // (valid, rejection): same dk, valid ct vs single-bit-corrupted ct.
 fn make_cases(d: &[u8; 32], z: &[u8; 32], m: &[u8; 32]) -> (DecapsCase, DecapsCase) {
-    let (ek, dk) = ml_kem_512::keygen_from_seed(d, z).unwrap();
+    let (ek, dk) = ml_kem_512::keygen_from_seed(d, z);
     let (expected, ct_valid) = ml_kem_512::encaps_from_seed(&ek, m).unwrap();
     let mut ct_invalid = ct_valid;
     ct_invalid[0] ^= 0x01;
-    assert_eq!(ml_kem_512::decaps(&dk, &ct_valid).unwrap(), expected);
-    assert_ne!(ml_kem_512::decaps(&dk, &ct_invalid).unwrap(), expected);
+    assert_eq!(ml_kem_512::decaps(&dk, &ct_valid), expected);
+    assert_ne!(ml_kem_512::decaps(&dk, &ct_invalid), expected);
     (
         DecapsCase { dk, ct: ct_valid },
         DecapsCase { dk, ct: ct_invalid },
@@ -55,11 +55,11 @@ fn make_cases_both_valid(
     m1: &[u8; 32],
     m2: &[u8; 32],
 ) -> (DecapsCase, DecapsCase) {
-    let (ek, dk) = ml_kem_512::keygen_from_seed(d, z).unwrap();
+    let (ek, dk) = ml_kem_512::keygen_from_seed(d, z);
     let (exp1, ct1) = ml_kem_512::encaps_from_seed(&ek, m1).unwrap();
     let (exp2, ct2) = ml_kem_512::encaps_from_seed(&ek, m2).unwrap();
-    assert_eq!(ml_kem_512::decaps(&dk, &ct1).unwrap(), exp1);
-    assert_eq!(ml_kem_512::decaps(&dk, &ct2).unwrap(), exp2);
+    assert_eq!(ml_kem_512::decaps(&dk, &ct1), exp1);
+    assert_eq!(ml_kem_512::decaps(&dk, &ct2), exp2);
     (DecapsCase { dk, ct: ct1 }, DecapsCase { dk, ct: ct2 })
 }
 
@@ -69,7 +69,7 @@ fn copy_case(case: &DecapsCase) -> DecapsCase {
 
 #[inline(never)]
 fn decaps_once(case: &DecapsCase) -> bool {
-    let out = ml_kem_512::decaps(black_box(&case.dk), black_box(&case.ct)).unwrap_or([0; 32]);
+    let out = ml_kem_512::decaps(black_box(&case.dk), black_box(&case.ct));
     let _ = black_box(out);
     true
 }

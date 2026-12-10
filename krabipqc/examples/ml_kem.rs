@@ -2,7 +2,7 @@
 //!
 //! Run with: `cargo run --example ml_kem`
 
-use kem::{Decapsulator, Encapsulate, Generate, TryDecapsulate};
+use kem::{Decapsulate, Decapsulator, Encapsulate, Generate};
 use krabipqc::{Dk, Ek, MlKem512};
 
 fn main() {
@@ -14,7 +14,7 @@ fn main() {
     let (ct, ss_send) = ek.encapsulate();
 
     // Decapsulate (recipient): recovers the same shared secret.
-    let ss_recv = dk.try_decapsulate(&ct).unwrap();
+    let ss_recv = dk.decapsulate(&ct);
 
     assert_eq!(ss_send, ss_recv);
     println!(
