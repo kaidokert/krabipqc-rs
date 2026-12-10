@@ -24,9 +24,8 @@ pub const N: usize = 256;
 #[cfg(test)]
 pub const ZETA: u32 = 17;
 
-/// CBD parameter η — FIPS 203 only defines η ∈ {2, 3}. Closed enum so
-/// `prf_eta`/`sample_poly_cbd` can size the SHAKE-256 squeeze buffer
-/// without runtime range checks or worst-case over-allocation.
+/// CBD parameter η — FIPS 203 only defines η ∈ {2, 3}; each value has its
+/// own sampler and PRF length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Eta {
     /// η = 2 — used by ML-KEM-768/1024 (eta1, eta2) and ML-KEM-512 (eta2).
@@ -51,10 +50,6 @@ impl Eta {
         64 * self.value() as usize
     }
 }
-
-/// PRF output buffer size that fits both η values without
-/// over-allocating beyond what the larger one needs.
-pub const PRF_BUF_LEN: usize = 64 * 3;
 
 /// Per-parameter-set constants. `K` is the module rank; `DU` and `DV` are
 /// the ciphertext's `u` and `v` compression widths, which the codecs need

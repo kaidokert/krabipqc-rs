@@ -9,10 +9,9 @@ use zeroize::Zeroizing;
 
 use crate::sb::sb_sub;
 
-use crate::encoding::EncodeError;
 use crate::field_ext::FieldExt;
 use crate::hashing::{Shake128Stream, Shake256Stream};
-use crate::mlkem::params::{Eta, N, PRF_BUF_LEN, Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::mlkem::params::{Eta, N, Q, Q_N_PRIME, Q_R2_MOD_Q};
 use crate::poly::Poly;
 use crate::polyvec::{PolyMatrix, PolyVec};
 
@@ -51,44 +50,67 @@ pub fn sample_ntt(rho: &[u8; 32], j: u8, i: u8) -> Poly<u32> {
     out
 }
 
-/// SamplePolyCBD_eta (Alg 7): per coefficient, sum `eta` bits → x and
-/// the next `eta` bits → y; emit `x - y ∈ [-eta, eta]` in canonical
-/// Z_q. `bytes` must have length `eta.buf_len()` (= 64·η).
-pub fn sample_poly_cbd(bytes: &[u8], eta: Eta) -> Result<Poly<u32>, EncodeError> {
-    let mut out = Poly::<u32>::zero();
-    let eta_val = eta.value() as usize;
-    let two_eta = 2 * eta_val;
-    let bit = |k: usize| -> Result<u32, EncodeError> {
-        let byte = *bytes.get(k / 8).ok_or(EncodeError::BufferTooSmall)?;
-        Ok(((byte >> (k % 8)) & 1) as u32)
-    };
-    for i in 0..N {
-        let base = i * two_eta;
-        let mut x = 0u32;
-        let mut y = 0u32;
-        for j in 0..eta_val {
-            x += bit(base + j)?;
+/// SamplePolyCBD_2 (Alg 7, η = 2): each coefficient is `x - y` in
+/// canonical Z_q, where `x` and `y` are sums of two consecutive bits.
+/// One little-endian `u32` covers eight coefficients; adding its even and
+/// odd bits leaves each two-bit sum in its own two-bit field.
+fn cbd_eta2(bytes: &[u8; 128], out: &mut Poly<u32>) {
+    const M: u32 = 0x5555_5555;
+    for (src, dst) in bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(out.coeffs.as_chunks_mut::<8>().0)
+    {
+        let t = u32::from_le_bytes(*src);
+        let d = (t & M) + ((t >> 1) & M);
+        for (j, c) in dst.iter_mut().enumerate() {
+            let x = (d >> (4 * j)) & 3;
+            let y = (d >> (4 * j + 2)) & 3;
+            *c = sb_sub(x, y, Q);
         }
-        for j in 0..eta_val {
-            y += bit(base + eta_val + j)?;
-        }
-        out.coeffs[i] = sb_sub(x, y, Q);
     }
-    Ok(out)
 }
 
-/// One PRF_eta + SamplePolyCBD_eta step: SHAKE-256-squeeze `eta.buf_len()`
-/// bytes from `s || b` and run them through the centered binomial
-/// distribution. Callers don't move a [`PRF_BUF_LEN`]-byte array around by value.
-fn sample_cbd_from_seed(s: &[u8; 32], b: u8, eta: Eta) -> Result<Poly<u32>, EncodeError> {
-    // The squeezed bytes become CBD-sampled secret coefficients, so
-    // wrap the scratch buffer in Zeroizing to clear it on return.
-    let mut buf: Zeroizing<[u8; PRF_BUF_LEN]> = Zeroizing::new([0u8; PRF_BUF_LEN]);
-    let slot = buf
-        .get_mut(..eta.buf_len())
-        .ok_or(EncodeError::BufferTooSmall)?;
-    Shake256Stream::new(&[s, &[b]]).squeeze(slot);
-    sample_poly_cbd(slot, eta)
+/// SamplePolyCBD_3 (Alg 7, η = 3): as [`cbd_eta2`] with three-bit sums;
+/// three bytes cover four coefficients.
+fn cbd_eta3(bytes: &[u8; 192], out: &mut Poly<u32>) {
+    const M: u32 = 0x0024_9249;
+    for (src, dst) in bytes
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(out.coeffs.as_chunks_mut::<4>().0)
+    {
+        let [b0, b1, b2] = *src;
+        let t = u32::from_le_bytes([b0, b1, b2, 0]);
+        let d = (t & M) + ((t >> 1) & M) + ((t >> 2) & M);
+        for (j, c) in dst.iter_mut().enumerate() {
+            let x = (d >> (6 * j)) & 7;
+            let y = (d >> (6 * j + 3)) & 7;
+            *c = sb_sub(x, y, Q);
+        }
+    }
+}
+
+/// One PRF_eta + SamplePolyCBD_eta step: SHAKE-256-squeeze `64·η` bytes
+/// from `s || b` into `out`. Writing through `out` lets callers sample
+/// straight into their `Zeroizing` slots; a returned `Poly` would be
+/// built in this frame and copied out, leaving an unwiped copy behind.
+fn sample_cbd_into(out: &mut Poly<u32>, s: &[u8; 32], b: u8, eta: Eta) {
+    // The squeezed bytes become secret coefficients.
+    match eta {
+        Eta::Two => {
+            let mut buf = Zeroizing::new([0u8; Eta::Two.buf_len()]);
+            Shake256Stream::new(&[s, &[b]]).squeeze(&mut *buf);
+            cbd_eta2(&buf, out);
+        }
+        Eta::Three => {
+            let mut buf = Zeroizing::new([0u8; Eta::Three.buf_len()]);
+            Shake256Stream::new(&[s, &[b]]).squeeze(&mut *buf);
+            cbd_eta3(&buf, out);
+        }
+    }
 }
 
 /// ExpandA (FIPS 203 §6.1.1): build the K×K matrix Â in NTT domain.
@@ -109,16 +131,15 @@ pub fn expand_a<const K: usize>(rho: &[u8; 32]) -> PolyMatrix<u32, K, K> {
 pub fn sample_se<const K: usize>(
     sigma: &[u8; 32],
     eta1: Eta,
-) -> Result<(PolyVec<u32, K>, PolyVec<u32, K>), EncodeError> {
-    let mut s = PolyVec::<u32, K>::zero();
-    let mut e = PolyVec::<u32, K>::zero();
-    for i in 0..K {
-        s.v[i] = sample_cbd_from_seed(sigma, i as u8, eta1)?;
+    s: &mut PolyVec<u32, K>,
+    e: &mut PolyVec<u32, K>,
+) {
+    for (i, p) in s.v.iter_mut().enumerate() {
+        sample_cbd_into(p, sigma, i as u8, eta1);
     }
-    for i in 0..K {
-        e.v[i] = sample_cbd_from_seed(sigma, (K + i) as u8, eta1)?;
+    for (i, p) in e.v.iter_mut().enumerate() {
+        sample_cbd_into(p, sigma, (K + i) as u8, eta1);
     }
-    Ok((s, e))
 }
 
 /// Sample r (= y in encrypt) and e2, skipping e1.
@@ -136,13 +157,13 @@ pub(crate) fn sample_re_y_e2<const K: usize>(
     r_seed: &[u8; 32],
     eta1: Eta,
     eta2: Eta,
-) -> Result<(PolyVec<u32, K>, Poly<u32>), EncodeError> {
-    let mut r = PolyVec::<u32, K>::zero();
-    for i in 0..K {
-        r.v[i] = sample_cbd_from_seed(r_seed, i as u8, eta1)?;
+    r: &mut PolyVec<u32, K>,
+    e2: &mut Poly<u32>,
+) {
+    for (i, p) in r.v.iter_mut().enumerate() {
+        sample_cbd_into(p, r_seed, i as u8, eta1);
     }
-    let e2 = sample_cbd_from_seed(r_seed, (2 * K) as u8, eta2)?;
-    Ok((r, e2))
+    sample_cbd_into(e2, r_seed, (2 * K) as u8, eta2);
 }
 
 /// Sample the i-th e1 row on demand (FIPS 203 Alg 13 line 10).
@@ -152,8 +173,9 @@ pub(crate) fn sample_e1_row<const K: usize>(
     r_seed: &[u8; 32],
     i: usize,
     eta2: Eta,
-) -> Result<Poly<u32>, EncodeError> {
-    sample_cbd_from_seed(r_seed, (K + i) as u8, eta2)
+    out: &mut Poly<u32>,
+) {
+    sample_cbd_into(out, r_seed, (K + i) as u8, eta2);
 }
 
 #[cfg(test)]
@@ -171,33 +193,67 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cbd_eta2_in_range() {
-        let bytes = [0xACu8; 128]; // 64 * 2
-        let p = sample_poly_cbd(&bytes, Eta::Two).unwrap();
+    /// The bit-at-a-time reading of FIPS 203 Alg 7, against which the
+    /// SWAR samplers are checked.
+    fn reference_cbd(bytes: &[u8], eta: usize) -> Poly<u32> {
+        let bit = |k: usize| ((bytes[k / 8] >> (k % 8)) & 1) as u32;
+        let mut out = Poly::<u32>::zero();
+        for (i, c) in out.coeffs.iter_mut().enumerate() {
+            let base = i * 2 * eta;
+            let x: u32 = (0..eta).map(|j| bit(base + j)).sum();
+            let y: u32 = (0..eta).map(|j| bit(base + eta + j)).sum();
+            *c = sb_sub(x, y, Q);
+        }
+        out
+    }
+
+    fn pseudo_random_buf<const L: usize>(seed: u64) -> [u8; L] {
+        let mut state = seed;
+        core::array::from_fn(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 56) as u8
+        })
+    }
+
+    fn assert_in_range(p: &Poly<u32>, eta: u32) {
         for &c in &p.coeffs {
-            let s = to_signed(c, Q);
-            assert!(s.unsigned_abs() <= 2);
+            assert!(to_signed(c, Q).unsigned_abs() <= eta);
         }
     }
 
     #[test]
-    fn cbd_eta3_in_range() {
-        let bytes = [0x5Au8; 192]; // 64 * 3
-        let p = sample_poly_cbd(&bytes, Eta::Three).unwrap();
-        for &c in &p.coeffs {
-            let s = to_signed(c, Q);
-            assert!(s.unsigned_abs() <= 3);
+    fn cbd_matches_reference() {
+        for seed in 0..16 {
+            let mut p = Poly::<u32>::zero();
+            let bytes = pseudo_random_buf::<128>(seed);
+            cbd_eta2(&bytes, &mut p);
+            assert_eq!(p, reference_cbd(&bytes, 2), "eta=2, seed={seed}");
+            assert_in_range(&p, 2);
+
+            let bytes = pseudo_random_buf::<192>(seed);
+            cbd_eta3(&bytes, &mut p);
+            assert_eq!(p, reference_cbd(&bytes, 3), "eta=3, seed={seed}");
+            assert_in_range(&p, 3);
         }
     }
 
     #[test]
-    fn cbd_short_buf_errors() {
-        let bytes = [0u8; 127]; // need 128 for eta=2
-        assert_eq!(
-            sample_poly_cbd(&bytes, Eta::Two),
-            Err(EncodeError::BufferTooSmall)
-        );
+    fn cbd_extremes() {
+        let mut p = Poly::<u32>::zero();
+        // All ones: x = y = η for every coefficient.
+        cbd_eta2(&[0xFF; 128], &mut p);
+        assert_eq!(p, Poly::zero());
+        cbd_eta3(&[0xFF; 192], &mut p);
+        assert_eq!(p, Poly::zero());
+        // Each byte holds two coefficients: 0x03 sets both x bits of the
+        // first (+2), 0xC0 both y bits of the second (-2).
+        cbd_eta2(&[0xC3; 128], &mut p);
+        for (i, &c) in p.coeffs.iter().enumerate() {
+            let want = if i % 2 == 0 { 2 } else { Q - 2 };
+            assert_eq!(c, want, "i={i}");
+        }
     }
 
     #[test]
@@ -216,7 +272,9 @@ mod tests {
     #[test]
     fn sample_se_smoke() {
         let sigma = [2u8; 32];
-        let (s, e) = sample_se::<2>(&sigma, Eta::Three).unwrap();
+        let mut s = PolyVec::<u32, 2>::zero();
+        let mut e = PolyVec::<u32, 2>::zero();
+        sample_se::<2>(&sigma, Eta::Three, &mut s, &mut e);
         for v in s.v.iter().chain(e.v.iter()) {
             for &c in &v.coeffs {
                 assert!(to_signed(c, Q).unsigned_abs() <= 3);
