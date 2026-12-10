@@ -24,8 +24,8 @@ pub const N: usize = 256;
 #[cfg(test)]
 pub const ZETA: u32 = 17;
 
-/// CBD parameter η — FIPS 203 only defines η ∈ {2, 3}. A closed enum, so
-/// every value's buffer length is known to fit [`PRF_BUF_LEN`].
+/// CBD parameter η — FIPS 203 only defines η ∈ {2, 3}; each value has its
+/// own sampler and PRF length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Eta {
     /// η = 2 — used by ML-KEM-768/1024 (eta1, eta2) and ML-KEM-512 (eta2).
@@ -50,9 +50,6 @@ impl Eta {
         64 * self.value() as usize
     }
 }
-
-/// PRF output buffer size: the larger η's [`Eta::buf_len`].
-pub const PRF_BUF_LEN: usize = 64 * 3;
 
 /// Per-parameter-set constants. `K` is the module rank; `DU` and `DV` are
 /// the ciphertext's `u` and `v` compression widths, which the codecs need
