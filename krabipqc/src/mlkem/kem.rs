@@ -138,10 +138,10 @@ where
     let mut k_bar = Zeroizing::new([0u8; 32]);
     shake256(&[z, ct], &mut *k_bar);
 
-    // FO re-encrypt and constant-time compare: generates each u_row and v into
-    // a per-row scratch buffer (`32 * DU` bytes) and XORs against ct, accumulating
-    // a single diff byte. Avoids the ~2 KiB ct_prime buffer that buffering the
-    // full re-encrypted ciphertext would require.
+    // FO re-encrypt and constant-time compare: encodes each u row and v into
+    // a one-polynomial scratch buffer and XORs it against ct, accumulating a
+    // single diff byte. Avoids buffering the full re-encrypted ciphertext
+    // (up to 1568 bytes).
     let eq = pke::encrypt_compare_impl::<K, DU, DV, P>(params, ek_pke, &m_prime, &r_prime, ct)?;
     // Through `Choice`, which `subtle` keeps opaque to the optimizer. LLVM
     // saw that the bare 0x00/0xFF mask picks one of two buffers and loaded

@@ -179,10 +179,11 @@ where
 ///
 /// Identical computation to [`encrypt_impl`] for the `u` rows and `v` poly,
 /// but instead of writing to a `ct_out` buffer each row is encoded into a
-/// `32 * DU`-byte scratch buffer, XOR'd against the corresponding slice of `ct_ref`,
-/// and discarded. The accumulated `diff` byte is converted to a CT-equality
-/// mask (0xFF = equal, 0x00 = different) and returned. This avoids the
-/// 768–2048-byte `ct_prime` buffer that the calller would otherwise need.
+/// one-polynomial scratch buffer, XOR'd against the corresponding row of
+/// `ct_ref`, and discarded. The accumulated `diff` byte is converted to a
+/// CT-equality mask (0xFF = equal, 0x00 = different) and returned. This
+/// avoids the 768–1568-byte `ct_prime` buffer that the caller would
+/// otherwise need.
 pub(crate) fn encrypt_compare_impl<const K: usize, const DU: usize, const DV: usize, P>(
     params: &Params<K, DU, DV>,
     ek: &[u8],

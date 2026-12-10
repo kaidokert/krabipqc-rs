@@ -111,9 +111,8 @@ pub(crate) fn byte_decode_msg(bytes: &[u8; 32]) -> Poly<u32> {
 
 /// Packs `p` at `d` bits per coefficient into `out`, which the wrappers
 /// size to exactly `32 * d` bytes. At most 19 bits are pending at once
-/// (7 carried plus 12 new), so a `u32` accumulator suffices. Kept out of
-/// line so every width shares one copy; inlined, each call site gets its
-/// own loop.
+/// (7 carried plus 12 new), so a `u32` accumulator suffices. Out of line
+/// so every width and call site shares one copy.
 #[inline(never)]
 fn pack_bits(p: &Poly<u32>, d: u32, out: &mut [u8]) {
     let mut acc: u32 = 0;
@@ -269,7 +268,7 @@ mod tests {
     }
 
     /// The reference bit-at-a-time packing from FIPS 203 Alg 5, against
-    /// which the grouped encoder is checked byte for byte.
+    /// which the encoder is checked byte for byte.
     fn reference_encode(p: &Poly<u32>, d: usize) -> Vec<u8> {
         let mut out = vec![0u8; 32 * d];
         for (i, &c) in p.coeffs.iter().enumerate() {
