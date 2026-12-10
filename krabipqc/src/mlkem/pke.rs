@@ -69,7 +69,7 @@ where
     // Wrap sample_se's secret output directly into Zeroizing so the
     // raw tuple never lives un-zeroized on the stack across the NTT
     // loop. NTT then mutates the secret in place through the wrap.
-    let (s_raw, e_raw) = sample_se::<K>(&sigma, eta1)?;
+    let (s_raw, e_raw) = sample_se::<K>(&sigma, eta1);
     let mut s_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(s_raw);
     let mut e_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(e_raw);
     for i in 0..K {
@@ -121,7 +121,7 @@ where
 
     // y and e2 sampled up front; e1 is sampled on demand per u_row to avoid
     // holding K polys of e1 on the stack alongside y and a_row.
-    let (y_raw, e2_raw) = sample_re_y_e2::<K>(r, params.eta1, params.eta2)?;
+    let (y_raw, e2_raw) = sample_re_y_e2::<K>(r, params.eta1, params.eta2);
     let mut y: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(y_raw);
     let e2: Zeroizing<Poly<u32>> = Zeroizing::new(e2_raw);
     for i in 0..K {
@@ -164,7 +164,7 @@ where
         let mut u_row: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
         ntt::mul_ntt_acc::<K, P>(&mut u_row, &a_row.v, &y.v);
         ntt::inv_ntt::<P>(&mut u_row);
-        let e1_i: Zeroizing<Poly<u32>> = Zeroizing::new(sample_e1_row::<K>(r, i, params.eta2)?);
+        let e1_i: Zeroizing<Poly<u32>> = Zeroizing::new(sample_e1_row::<K>(r, i, params.eta2));
         for k in 0..N {
             u_row.coeffs[k] = sb_add(u_row.coeffs[k], e1_i.coeffs[k], Q);
         }
@@ -207,7 +207,7 @@ where
     let ct_u_rows = poly_rows::<DU, K>(c1_ref).ok_or(EncodeError::BufferTooSmall)?;
     let [ct_v] = poly_rows::<DV, 1>(c2_ref).ok_or(EncodeError::BufferTooSmall)?;
 
-    let (y_raw, e2_raw) = sample_re_y_e2::<K>(r, params.eta1, params.eta2)?;
+    let (y_raw, e2_raw) = sample_re_y_e2::<K>(r, params.eta1, params.eta2);
     let mut y: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(y_raw);
     let e2: Zeroizing<Poly<u32>> = Zeroizing::new(e2_raw);
     for i in 0..K {
@@ -246,7 +246,7 @@ where
         let mut u_row: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
         ntt::mul_ntt_acc::<K, P>(&mut u_row, &a_row.v, &y.v);
         ntt::inv_ntt::<P>(&mut u_row);
-        let e1_i: Zeroizing<Poly<u32>> = Zeroizing::new(sample_e1_row::<K>(r, i, params.eta2)?);
+        let e1_i: Zeroizing<Poly<u32>> = Zeroizing::new(sample_e1_row::<K>(r, i, params.eta2));
         for k in 0..N {
             u_row.coeffs[k] = sb_add(u_row.coeffs[k], e1_i.coeffs[k], Q);
         }
