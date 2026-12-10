@@ -9,10 +9,11 @@ use crate::encoding::EncodeError;
 use crate::field_ext::FieldExt;
 use crate::hashing::sha3_512;
 use crate::mlkem::encoding::{
-    byte_decode, byte_encode, byte_encode_vec, compress_poly, decompress_poly,
+    PolyBytes, byte_decode, byte_decode_msg, byte_encode, byte_encode_msg, byte_encode_vec,
+    compress_poly, decompress_poly, poly_rows, poly_rows_mut,
 };
 use crate::mlkem::ntt;
-use crate::mlkem::params::{N, Params, Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::mlkem::params::{Eta, N, Params, Q, Q_N_PRIME, Q_R2_MOD_Q};
 use crate::mlkem::sampling::{expand_a, sample_e1_row, sample_ntt, sample_re_y_e2, sample_se};
 use crate::poly::Poly;
 use crate::polyvec::PolyVec;
@@ -37,7 +38,7 @@ fn polyvec_from_mont<const LEN: usize, P: Personality + FieldExt<P>>(
 
 /// K-PKE.KeyGen (Alg 12), generic over personality `P`.
 pub fn keygen_impl<const K: usize, P>(
-    params: &Params<K>,
+    eta1: Eta,
     d: &[u8; 32],
     ek_out: &mut [u8],
     dk_out: &mut [u8],
@@ -45,6 +46,15 @@ pub fn keygen_impl<const K: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
+    let (t_hat_slot, rho_slot) = ek_out
+        .split_at_mut_checked(384 * K)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let rho_slot: &mut [u8; 32] = rho_slot
+        .try_into()
+        .map_err(|_| EncodeError::BufferTooSmall)?;
+    let t_hat_rows = poly_rows_mut::<12, K>(t_hat_slot).ok_or(EncodeError::BufferTooSmall)?;
+    let s_hat_rows = poly_rows_mut::<12, K>(dk_out).ok_or(EncodeError::BufferTooSmall)?;
+
     // sigma seeds CBD sampling and t_hat carries Mont-form secret-mixed
     // values during construction — all wrapped in Zeroizing.
     let g: Zeroizing<[u8; 64]> = Zeroizing::new(sha3_512(&[d, &[K as u8]]));
@@ -59,7 +69,7 @@ where
     // Wrap sample_se's secret output directly into Zeroizing so the
     // raw tuple never lives un-zeroized on the stack across the NTT
     // loop. NTT then mutates the secret in place through the wrap.
-    let (s_raw, e_raw) = sample_se::<K>(&sigma, params.eta1)?;
+    let (s_raw, e_raw) = sample_se::<K>(&sigma, eta1)?;
     let mut s_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(s_raw);
     let mut e_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(e_raw);
     for i in 0..K {
@@ -77,26 +87,17 @@ where
     let t_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(t_hat_raw);
 
     let t_hat_canon: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(polyvec_from_mont::<K, P>(&t_hat));
-    let t_hat_slot = ek_out
-        .get_mut(..384 * K)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    byte_encode_vec(&t_hat_canon, 12, t_hat_slot)?;
-    let rho_slot = ek_out
-        .get_mut(384 * K..)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    if rho_slot.len() != 32 {
-        return Err(EncodeError::BufferTooSmall);
-    }
-    rho_slot.copy_from_slice(&rho);
+    byte_encode_vec(&t_hat_canon, t_hat_rows);
+    *rho_slot = rho;
 
     let s_hat_canon: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(polyvec_from_mont::<K, P>(&s_hat));
-    byte_encode_vec(&s_hat_canon, 12, dk_out)?;
+    byte_encode_vec(&s_hat_canon, s_hat_rows);
     Ok(())
 }
 
 /// K-PKE.Encrypt (Alg 13), generic over personality `P`.
-pub fn encrypt_impl<const K: usize, P>(
-    params: &Params<K>,
+pub fn encrypt_impl<const K: usize, const DU: usize, const DV: usize, P>(
+    params: &Params<K, DU, DV>,
     ek: &[u8],
     m: &[u8; 32],
     r: &[u8; 32],
@@ -105,12 +106,18 @@ pub fn encrypt_impl<const K: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
-    let mut rho = [0u8; 32];
-    let rho_src = ek.get(384 * K..).ok_or(EncodeError::BufferTooSmall)?;
-    if rho_src.len() != 32 {
-        return Err(EncodeError::BufferTooSmall);
-    }
-    rho.copy_from_slice(rho_src);
+    let (t_hat_bytes, rho_src) = ek
+        .split_at_checked(384 * K)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let rho: [u8; 32] = rho_src
+        .try_into()
+        .map_err(|_| EncodeError::BufferTooSmall)?;
+    let t_hat_rows = poly_rows::<12, K>(t_hat_bytes).ok_or(EncodeError::BufferTooSmall)?;
+    let (c1, c2) = ct_out
+        .split_at_mut_checked(32 * DU * K)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let u_slots = poly_rows_mut::<DU, K>(c1).ok_or(EncodeError::BufferTooSmall)?;
+    let [v_slot] = poly_rows_mut::<DV, 1>(c2).ok_or(EncodeError::BufferTooSmall)?;
 
     // y and e2 sampled up front; e1 is sampled on demand per u_row to avoid
     // holding K polys of e1 on the stack alongside y and a_row.
@@ -125,33 +132,31 @@ where
     // K-poly PolyVec on the stack. Each t_hat[j] is decoded and immediately
     // multiplied into v_ntt, then discarded.
     let mut v_ntt: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
-    for j in 0..K {
-        let chunk = ek
-            .get(j * 384..(j + 1) * 384)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        let mut t_hat_j: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(chunk, 12)?);
+    for (t_hat_bytes, y_j) in t_hat_rows.iter().zip(&y.v) {
+        let mut t_hat_j: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(t_hat_bytes));
         for k in 0..N {
             t_hat_j.coeffs[k] =
                 <P as FieldExt<P>>::reduce(t_hat_j.coeffs[k], Q, Q_N_PRIME, Q_R2_MOD_Q);
         }
-        let prod: Zeroizing<Poly<u32>> = Zeroizing::new(ntt::mul_ntt::<P>(&t_hat_j, &y.v[j]));
+        let prod: Zeroizing<Poly<u32>> = Zeroizing::new(ntt::mul_ntt::<P>(&t_hat_j, y_j));
         for k in 0..N {
             v_ntt.coeffs[k] = sb_add(v_ntt.coeffs[k], prod.coeffs[k], Q);
         }
     }
     // in-place: avoids a copy.
     ntt::inv_ntt::<P>(&mut v_ntt);
-    let mu: Zeroizing<Poly<u32>> = Zeroizing::new(decompress_poly(&byte_decode(m, 1)?, 1));
+    // Scoped so its slot is free for the row loop below.
+    let mu: Zeroizing<Poly<u32>> = {
+        let m_poly: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode_msg(m));
+        Zeroizing::new(decompress_poly(&m_poly, 1))
+    };
     for k in 0..N {
         v_ntt.coeffs[k] = sb_add(sb_add(v_ntt.coeffs[k], e2.coeffs[k], Q), mu.coeffs[k], Q);
     }
     let v_buf = v_ntt;
 
     // u_row[i] = invNTT(sum_j A_hat[j][i] * y_hat[j]) + e1[i]
-    let c1_len = 32 * params.du * K;
-    let c2_len = 32 * params.dv;
-    let u_chunk = 32 * params.du;
-    for i in 0..K {
+    for (i, u_slot) in u_slots.iter_mut().enumerate() {
         let mut a_row: PolyVec<u32, K> = PolyVec::zero();
         for j in 0..K {
             a_row.v[j] = sample_ntt(&rho, i as u8, j as u8);
@@ -163,18 +168,10 @@ where
         for k in 0..N {
             u_row.coeffs[k] = sb_add(u_row.coeffs[k], e1_i.coeffs[k], Q);
         }
-        let u_row_compressed = compress_poly(&u_row, params.du);
-        let slot = ct_out
-            .get_mut(i * u_chunk..(i + 1) * u_chunk)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        byte_encode(&u_row_compressed, params.du, slot)?;
+        byte_encode(&compress_poly(&u_row, DU), u_slot);
     }
 
-    let v_compressed = compress_poly(&v_buf, params.dv);
-    let v_slot = ct_out
-        .get_mut(c1_len..c1_len + c2_len)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    byte_encode(&v_compressed, params.dv, v_slot)?;
+    byte_encode(&compress_poly(&v_buf, DV), v_slot);
     Ok(())
 }
 
@@ -182,12 +179,13 @@ where
 ///
 /// Identical computation to [`encrypt_impl`] for the `u` rows and `v` poly,
 /// but instead of writing to a `ct_out` buffer each row is encoded into a
-/// 352-byte scratch buffer, XOR'd against the corresponding slice of `ct_ref`,
-/// and discarded. The accumulated `diff` byte is converted to a CT-equality
-/// mask (0xFF = equal, 0x00 = different) and returned. This avoids the
-/// 768–2048-byte `ct_prime` buffer that the calller would otherwise need.
-pub(crate) fn encrypt_compare_impl<const K: usize, P>(
-    params: &Params<K>,
+/// one-polynomial scratch buffer, XOR'd against the corresponding row of
+/// `ct_ref`, and discarded. The accumulated `diff` byte is converted to a
+/// CT-equality mask (0xFF = equal, 0x00 = different) and returned. This
+/// avoids the 768–1568-byte `ct_prime` buffer that the caller would
+/// otherwise need.
+pub(crate) fn encrypt_compare_impl<const K: usize, const DU: usize, const DV: usize, P>(
+    params: &Params<K, DU, DV>,
     ek: &[u8],
     m: &[u8; 32],
     r: &[u8; 32],
@@ -196,10 +194,18 @@ pub(crate) fn encrypt_compare_impl<const K: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
-    let rho: [u8; 32] = *ek
-        .get(384 * K..)
-        .and_then(|s| <&[u8; 32]>::try_from(s).ok())
+    let (t_hat_bytes, rho_src) = ek
+        .split_at_checked(384 * K)
         .ok_or(EncodeError::BufferTooSmall)?;
+    let rho: [u8; 32] = rho_src
+        .try_into()
+        .map_err(|_| EncodeError::BufferTooSmall)?;
+    let t_hat_rows = poly_rows::<12, K>(t_hat_bytes).ok_or(EncodeError::BufferTooSmall)?;
+    let (c1_ref, c2_ref) = ct_ref
+        .split_at_checked(32 * DU * K)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let ct_u_rows = poly_rows::<DU, K>(c1_ref).ok_or(EncodeError::BufferTooSmall)?;
+    let [ct_v] = poly_rows::<DV, 1>(c2_ref).ok_or(EncodeError::BufferTooSmall)?;
 
     let (y_raw, e2_raw) = sample_re_y_e2::<K>(r, params.eta1, params.eta2)?;
     let mut y: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(y_raw);
@@ -209,33 +215,30 @@ where
     }
 
     let mut v_ntt: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
-    for j in 0..K {
-        let chunk = ek
-            .get(j * 384..(j + 1) * 384)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        let mut t_hat_j: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(chunk, 12)?);
+    for (t_hat_bytes, y_j) in t_hat_rows.iter().zip(&y.v) {
+        let mut t_hat_j: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(t_hat_bytes));
         for k in 0..N {
             t_hat_j.coeffs[k] =
                 <P as FieldExt<P>>::reduce(t_hat_j.coeffs[k], Q, Q_N_PRIME, Q_R2_MOD_Q);
         }
-        let prod: Zeroizing<Poly<u32>> = Zeroizing::new(ntt::mul_ntt::<P>(&t_hat_j, &y.v[j]));
+        let prod: Zeroizing<Poly<u32>> = Zeroizing::new(ntt::mul_ntt::<P>(&t_hat_j, y_j));
         for k in 0..N {
             v_ntt.coeffs[k] = sb_add(v_ntt.coeffs[k], prod.coeffs[k], Q);
         }
     }
     ntt::inv_ntt::<P>(&mut v_ntt);
-    let mu: Zeroizing<Poly<u32>> = Zeroizing::new(decompress_poly(&byte_decode(m, 1)?, 1));
+    // Scoped so its slot is free for the row loop below.
+    let mu: Zeroizing<Poly<u32>> = {
+        let m_poly: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode_msg(m));
+        Zeroizing::new(decompress_poly(&m_poly, 1))
+    };
     for k in 0..N {
         v_ntt.coeffs[k] = sb_add(sb_add(v_ntt.coeffs[k], e2.coeffs[k], Q), mu.coeffs[k], Q);
     }
     let v_buf = v_ntt;
 
-    let c1_len = 32 * params.du * K;
-    let c2_len = 32 * params.dv;
-    let u_chunk = 32 * params.du;
-
     let mut diff = 0u8;
-    for i in 0..K {
+    for (i, ct_u) in ct_u_rows.iter().enumerate() {
         let mut a_row: PolyVec<u32, K> = PolyVec::zero();
         for j in 0..K {
             a_row.v[j] = sample_ntt(&rho, i as u8, j as u8);
@@ -247,30 +250,16 @@ where
         for k in 0..N {
             u_row.coeffs[k] = sb_add(u_row.coeffs[k], e1_i.coeffs[k], Q);
         }
-        let u_row_compressed = compress_poly(&u_row, params.du);
-        // max du = 11 → 32*11 = 352 bytes; sized for worst-case ML-KEM-1024.
-        let mut u_tmp = [0u8; 32 * 11];
-        let u_tmp_used = u_tmp
-            .get_mut(..u_chunk)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        byte_encode(&u_row_compressed, params.du, u_tmp_used)?;
-        let ct_u = ct_ref
-            .get(i * u_chunk..(i + 1) * u_chunk)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        for (a, b) in u_tmp_used.iter().zip(ct_u.iter()) {
+        let mut u_tmp: PolyBytes<DU> = [[0; DU]; 32];
+        byte_encode(&compress_poly(&u_row, DU), &mut u_tmp);
+        for (a, b) in u_tmp.as_flattened().iter().zip(ct_u.as_flattened()) {
             diff |= a ^ b;
         }
     }
 
-    let v_compressed = compress_poly(&v_buf, params.dv);
-    // max dv = 5 → 32*5 = 160 bytes; sized for worst-case ML-KEM-1024.
-    let mut v_tmp = [0u8; 32 * 5];
-    let v_tmp_used = v_tmp.get_mut(..c2_len).ok_or(EncodeError::BufferTooSmall)?;
-    byte_encode(&v_compressed, params.dv, v_tmp_used)?;
-    let ct_v = ct_ref
-        .get(c1_len..c1_len + c2_len)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    for (a, b) in v_tmp_used.iter().zip(ct_v.iter()) {
+    let mut v_tmp: PolyBytes<DV> = [[0; DV]; 32];
+    byte_encode(&compress_poly(&v_buf, DV), &mut v_tmp);
+    for (a, b) in v_tmp.as_flattened().iter().zip(ct_v.as_flattened()) {
         diff |= a ^ b;
     }
 
@@ -280,8 +269,7 @@ where
 }
 
 /// K-PKE.Decrypt (Alg 14), generic over personality `P`.
-pub fn decrypt_impl<const K: usize, P>(
-    params: &Params<K>,
+pub fn decrypt_impl<const K: usize, const DU: usize, const DV: usize, P>(
     dk: &[u8],
     ct: &[u8],
     m_out: &mut [u8; 32],
@@ -289,8 +277,12 @@ pub fn decrypt_impl<const K: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
-    let c1_len = 32 * params.du * K;
-    let u_chunk = 32 * params.du;
+    let (c1, c2) = ct
+        .split_at_checked(32 * DU * K)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let u_rows = poly_rows::<DU, K>(c1).ok_or(EncodeError::BufferTooSmall)?;
+    let [v_bytes] = poly_rows::<DV, 1>(c2).ok_or(EncodeError::BufferTooSmall)?;
+    let s_rows = poly_rows::<12, K>(dk).ok_or(EncodeError::BufferTooSmall)?;
 
     // DPA scalar blinding: scale s_row by r_mont before the dot product,
     // unblind the accumulator by r_inv_mont before inv_ntt. The
@@ -303,17 +295,11 @@ where
     );
 
     let mut w_ntt: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
-    for i in 0..K {
-        let u_chunk_slice = ct
-            .get(i * u_chunk..(i + 1) * u_chunk)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        let mut u_row = decompress_poly(&byte_decode(u_chunk_slice, params.du)?, params.du);
+    for (u_bytes, s_bytes) in u_rows.iter().zip(s_rows) {
+        let mut u_row = decompress_poly(&byte_decode(u_bytes), DU);
         ntt::ntt::<P>(&mut u_row);
 
-        let s_chunk = dk
-            .get(i * 384..(i + 1) * 384)
-            .ok_or(EncodeError::BufferTooSmall)?;
-        let s_row_canon: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(s_chunk, 12)?);
+        let s_row_canon: Zeroizing<Poly<u32>> = Zeroizing::new(byte_decode(s_bytes));
         let mut s_row: Zeroizing<Poly<u32>> = Zeroizing::new(Poly::zero());
         for k in 0..N {
             s_row.coeffs[k] =
@@ -331,14 +317,13 @@ where
 
     // reusing w_ntt in place.
     ntt::inv_ntt::<P>(&mut w_ntt);
-    let v_slice = ct.get(c1_len..).ok_or(EncodeError::BufferTooSmall)?;
-    let v_prime = decompress_poly(&byte_decode(v_slice, params.dv)?, params.dv);
+    let v_prime = decompress_poly(&byte_decode(v_bytes), DV);
     for j in 0..N {
         w_ntt.coeffs[j] = sb_sub(v_prime.coeffs[j], w_ntt.coeffs[j], Q);
     }
 
-    let w_compressed = compress_poly(&w_ntt, 1);
-    byte_encode(&w_compressed, 1, m_out)?;
+    let m_poly: Zeroizing<Poly<u32>> = Zeroizing::new(compress_poly(&w_ntt, 1));
+    byte_encode_msg(&m_poly, m_out);
     Ok(())
 }
 
@@ -353,15 +338,15 @@ mod tests {
         let d = [0x42u8; 32];
         let mut ek = vec![0u8; ML_KEM_768.ek_bytes];
         let mut dk = vec![0u8; 384 * 3];
-        keygen_impl::<3, Nct>(&ML_KEM_768, &d, &mut ek, &mut dk).unwrap();
+        keygen_impl::<3, Nct>(ML_KEM_768.eta1, &d, &mut ek, &mut dk).unwrap();
 
         let m = [0xC3u8; 32];
         let r = [0x77u8; 32];
         let mut ct = vec![0u8; ML_KEM_768.ct_bytes];
-        encrypt_impl::<3, Nct>(&ML_KEM_768, &ek, &m, &r, &mut ct).unwrap();
+        encrypt_impl::<3, 10, 4, Nct>(&ML_KEM_768, &ek, &m, &r, &mut ct).unwrap();
 
         let mut m_back = [0u8; 32];
-        decrypt_impl::<3, Nct>(&ML_KEM_768, &dk, &ct, &mut m_back).unwrap();
+        decrypt_impl::<3, 10, 4, Nct>(&dk, &ct, &mut m_back).unwrap();
         assert_eq!(m_back, m, "K-PKE roundtrip should recover the message");
     }
 }

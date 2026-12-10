@@ -56,18 +56,18 @@ impl Eta {
 /// over-allocating beyond what the larger one needs.
 pub const PRF_BUF_LEN: usize = 64 * 3;
 
-/// Per-parameter-set constants. `K` is the module rank.
+/// Per-parameter-set constants. `K` is the module rank; `DU` and `DV` are
+/// the ciphertext's `u` and `v` compression widths, which the codecs need
+/// at compile time.
 ///
 /// `#[non_exhaustive]` prevents external code from constructing custom
 /// (potentially invalid) parameter sets — only [`ML_KEM_512`],
 /// [`ML_KEM_768`], [`ML_KEM_1024`] are reachable from outside the crate.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-pub struct Params<const K: usize> {
+pub struct Params<const K: usize, const DU: usize, const DV: usize> {
     pub eta1: Eta,
     pub eta2: Eta,
-    pub du: usize,
-    pub dv: usize,
     pub ek_bytes: usize,
     pub dk_bytes: usize,
     pub ct_bytes: usize,
@@ -88,33 +88,27 @@ const fn ct_bytes(k: usize, du: usize, dv: usize) -> usize {
 }
 
 /// ML-KEM-512 (k=2, eta1=3, eta2=2, du=10, dv=4).
-pub const ML_KEM_512: Params<2> = Params {
+pub const ML_KEM_512: Params<2, 10, 4> = Params {
     eta1: Eta::Three,
     eta2: Eta::Two,
-    du: 10,
-    dv: 4,
     ek_bytes: ek_bytes(2),
     dk_bytes: dk_bytes(2),
     ct_bytes: ct_bytes(2, 10, 4),
 };
 
 /// ML-KEM-768 (k=3, eta1=2, eta2=2, du=10, dv=4).
-pub const ML_KEM_768: Params<3> = Params {
+pub const ML_KEM_768: Params<3, 10, 4> = Params {
     eta1: Eta::Two,
     eta2: Eta::Two,
-    du: 10,
-    dv: 4,
     ek_bytes: ek_bytes(3),
     dk_bytes: dk_bytes(3),
     ct_bytes: ct_bytes(3, 10, 4),
 };
 
 /// ML-KEM-1024 (k=4, eta1=2, eta2=2, du=11, dv=5).
-pub const ML_KEM_1024: Params<4> = Params {
+pub const ML_KEM_1024: Params<4, 11, 5> = Params {
     eta1: Eta::Two,
     eta2: Eta::Two,
-    du: 11,
-    dv: 5,
     ek_bytes: ek_bytes(4),
     dk_bytes: dk_bytes(4),
     ct_bytes: ct_bytes(4, 11, 5),
