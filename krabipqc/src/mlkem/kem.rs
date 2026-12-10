@@ -34,7 +34,7 @@ where
     let dk_pke_slot = dk_out
         .get_mut(..dk_pke_len)
         .ok_or(EncodeError::BufferTooSmall)?;
-    pke::keygen_impl::<K, DU, DV, P>(params, d, ek_out, dk_pke_slot)?;
+    pke::keygen_impl::<K, P>(params.eta1, d, ek_out, dk_pke_slot)?;
 
     let ek_off = dk_pke_len;
     let h_off = ek_off + params.ek_bytes;

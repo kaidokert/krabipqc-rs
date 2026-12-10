@@ -3,12 +3,13 @@
 //! * `Compress_d` / `Decompress_d` (Alg 4/5) — d-bit rounding.
 //! * `ByteEncode_d` / `ByteDecode_d` (Alg 5/6) — pack 256 d-bit ints.
 //!
-//! The byte codecs take their bit width as a const generic `D`. Eight
-//! `D`-bit coefficients fill exactly `D` bytes, so an encoded polynomial is
-//! a [`PolyBytes<D>`] and the codecs index both sides by type, with no
-//! length to check. Compression keeps a runtime `d`: its divisor is `2q`
-//! at every width, so a constant `d` saves nothing and only multiplies the
-//! instances.
+//! The byte codecs take an encoded polynomial as a [`PolyBytes<D>`]: eight
+//! `D`-bit coefficients fill exactly `D` bytes, so the type fixes the
+//! length and the codecs cannot fail. The packing itself is one
+//! width-agnostic function per direction; a per-width instance would
+//! repeat the same loop for every `D` without removing any of its work.
+//! Compression keeps a runtime `d` for the same reason: its divisor is
+//! `2q` at every width.
 
 use crate::encoding::EncodeError;
 use crate::mlkem::params::{N, Q};
@@ -21,15 +22,29 @@ const Q_VAL: u32 = Q;
 /// coefficients, `D` bytes each.
 pub(crate) type PolyBytes<const D: usize> = [[u8; D]; 32];
 
-/// The whole [`PolyBytes<D>`] at the front of `bytes`, in order; a
-/// trailing partial polynomial is left out.
-pub(crate) fn polys<const D: usize>(bytes: &[u8]) -> &[PolyBytes<D>] {
-    bytes.as_chunks::<D>().0.as_chunks::<32>().0
+/// The first `LEN` whole [`PolyBytes<D>`] of `bytes`, or `None` if it is
+/// shorter than that.
+pub(crate) fn poly_rows<const D: usize, const LEN: usize>(
+    bytes: &[u8],
+) -> Option<&[PolyBytes<D>; LEN]> {
+    bytes
+        .as_chunks::<D>()
+        .0
+        .as_chunks::<32>()
+        .0
+        .first_chunk::<LEN>()
 }
 
-/// Mutable [`polys`].
-pub(crate) fn polys_mut<const D: usize>(bytes: &mut [u8]) -> &mut [PolyBytes<D>] {
-    bytes.as_chunks_mut::<D>().0.as_chunks_mut::<32>().0
+/// Mutable [`poly_rows`].
+pub(crate) fn poly_rows_mut<const D: usize, const LEN: usize>(
+    bytes: &mut [u8],
+) -> Option<&mut [PolyBytes<D>; LEN]> {
+    bytes
+        .as_chunks_mut::<D>()
+        .0
+        .as_chunks_mut::<32>()
+        .0
+        .first_chunk_mut::<LEN>()
 }
 
 /// Compress_d (Alg 4): map x ∈ Z_q to a d-bit integer via
@@ -69,52 +84,77 @@ pub(crate) fn decompress_poly(p: &Poly<u32>, d: usize) -> Poly<u32> {
 
 /// ByteEncode_d (Alg 5): pack 256 coefficients, each occupying `D` bits,
 /// LSB-first within each byte.
+#[inline(always)]
 pub(crate) fn byte_encode<const D: usize>(p: &Poly<u32>, out: &mut PolyBytes<D>) {
     const { assert!(D >= 1 && D <= 12) };
-    for (group, dst) in p.coeffs.as_chunks::<8>().0.iter().zip(out.iter_mut()) {
-        let mut acc: u64 = 0;
-        let mut bits: u32 = 0;
-        // Eight coefficients emit exactly `D` bytes, so `next` never runs
-        // dry; the `if let` keeps that fact out of the panic path.
-        let mut bytes = dst.iter_mut();
-        for &c in group {
-            acc |= (c as u64) << bits;
-            bits += D as u32;
-            while bits >= 8 {
-                if let Some(b) = bytes.next() {
-                    *b = acc as u8;
-                }
-                acc >>= 8;
-                bits -= 8;
+    pack_bits(p, D as u32, out.as_flattened_mut());
+}
+
+/// ByteDecode_d (Alg 6): inverse of [`byte_encode`].
+#[inline(always)]
+pub(crate) fn byte_decode<const D: usize>(bytes: &PolyBytes<D>) -> Poly<u32> {
+    const { assert!(D >= 1 && D <= 12) };
+    unpack_bits(bytes.as_flattened(), D as u32)
+}
+
+/// [`byte_encode`] at `D = 1`, writing the 32-byte message directly.
+#[inline(always)]
+pub(crate) fn byte_encode_msg(p: &Poly<u32>, out: &mut [u8; 32]) {
+    pack_bits(p, 1, out);
+}
+
+/// [`byte_decode`] at `D = 1`, reading the 32-byte message directly.
+#[inline(always)]
+pub(crate) fn byte_decode_msg(bytes: &[u8; 32]) -> Poly<u32> {
+    unpack_bits(bytes, 1)
+}
+
+/// Packs `p` at `d` bits per coefficient into `out`, which the wrappers
+/// size to exactly `32 * d` bytes. At most 19 bits are pending at once
+/// (7 carried plus 12 new), so a `u32` accumulator suffices. Kept out of
+/// line so every width shares one copy; inlined, each call site gets its
+/// own loop.
+#[inline(never)]
+fn pack_bits(p: &Poly<u32>, d: u32, out: &mut [u8]) {
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    // `out` holds exactly the bytes the coefficients emit, so `next`
+    // never runs dry; the `if let` keeps that fact out of the panic path.
+    let mut bytes = out.iter_mut();
+    for &c in &p.coeffs {
+        acc |= c << bits;
+        bits += d;
+        while bits >= 8 {
+            if let Some(b) = bytes.next() {
+                *b = acc as u8;
             }
+            acc >>= 8;
+            bits -= 8;
         }
     }
 }
 
-/// ByteDecode_d (Alg 6): inverse of [`byte_encode`].
-pub(crate) fn byte_decode<const D: usize>(bytes: &PolyBytes<D>) -> Poly<u32> {
-    const { assert!(D >= 1 && D <= 12) };
+/// Inverse of [`pack_bits`]. At most 11 bits are pending when a byte is
+/// added, so 19 bits again bound the accumulator. Out of line for the
+/// same reason as [`pack_bits`].
+#[inline(never)]
+fn unpack_bits(bytes: &[u8], d: u32) -> Poly<u32> {
     let mut out = Poly::<u32>::zero();
-    let mask = (1u32 << D) - 1;
-    for (src, group) in bytes
-        .iter()
-        .zip(out.coeffs.as_chunks_mut::<8>().0.iter_mut())
-    {
-        let mut acc: u64 = 0;
-        let mut bits: u32 = 0;
-        // Eight coefficients consume exactly `D` bytes; see `byte_encode`.
-        let mut src = src.iter();
-        for c in group.iter_mut() {
-            while bits < D as u32 {
-                if let Some(&b) = src.next() {
-                    acc |= (b as u64) << bits;
-                }
-                bits += 8;
+    let mask = (1u32 << d) - 1;
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    // See `pack_bits`: `bytes` holds exactly what the coefficients consume.
+    let mut src = bytes.iter();
+    for c in out.coeffs.iter_mut() {
+        while bits < d {
+            if let Some(&b) = src.next() {
+                acc |= (b as u32) << bits;
             }
-            *c = (acc as u32) & mask;
-            acc >>= D;
-            bits -= D as u32;
+            bits += 8;
         }
+        *c = acc & mask;
+        acc >>= d;
+        bits -= d;
     }
     out
 }
@@ -126,9 +166,7 @@ pub(crate) fn byte_decode<const D: usize>(bytes: &PolyBytes<D>) -> Poly<u32> {
 /// Equivalent to `ByteEncode_12(ByteDecode_12(ek_pke)) == ek_pke`,
 /// since our `byte_decode` does not reduce mod q.
 pub(crate) fn ek_modulus_check<const K: usize>(ek_pke: &[u8]) -> Result<(), EncodeError> {
-    let rows = polys::<12>(ek_pke)
-        .get(..K)
-        .ok_or(EncodeError::BufferTooSmall)?;
+    let rows = poly_rows::<12, K>(ek_pke).ok_or(EncodeError::BufferTooSmall)?;
     for row in rows {
         let p = byte_decode(row);
         for &c in &p.coeffs {
@@ -140,19 +178,14 @@ pub(crate) fn ek_modulus_check<const K: usize>(ek_pke: &[u8]) -> Result<(), Enco
     Ok(())
 }
 
-/// ByteEncode for a PolyVec: pack each polynomial with `D` bits per coeff
-/// into the front of `out`.
+/// ByteEncode for a PolyVec: pack each polynomial with `D` bits per coeff.
 pub(crate) fn byte_encode_vec<const D: usize, const LEN: usize>(
     v: &PolyVec<u32, LEN>,
-    out: &mut [u8],
-) -> Result<(), EncodeError> {
-    let slots = polys_mut::<D>(out)
-        .get_mut(..LEN)
-        .ok_or(EncodeError::BufferTooSmall)?;
-    for (p, slot) in v.v.iter().zip(slots) {
+    out: &mut [PolyBytes<D>; LEN],
+) {
+    for (p, slot) in v.v.iter().zip(out) {
         byte_encode(p, slot);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -255,7 +288,9 @@ mod tests {
         for i in 0..N {
             p.coeffs[i] = (i as u32).wrapping_mul(0x85EB_CA6B) >> 5 & mask;
         }
-        let mut buf: PolyBytes<D> = [[0; D]; 32];
+        // Pre-filled so a byte the encoder ORs into instead of
+        // overwriting shows up as a mismatch.
+        let mut buf: PolyBytes<D> = [[0xFF; D]; 32];
         byte_encode(&p, &mut buf);
         assert_eq!(
             buf.as_flattened(),
@@ -267,8 +302,14 @@ mod tests {
     #[test]
     fn byte_encode_matches_reference() {
         matches_reference::<1>();
+        matches_reference::<2>();
+        matches_reference::<3>();
         matches_reference::<4>();
         matches_reference::<5>();
+        matches_reference::<6>();
+        matches_reference::<7>();
+        matches_reference::<8>();
+        matches_reference::<9>();
         matches_reference::<10>();
         matches_reference::<11>();
         matches_reference::<12>();
@@ -302,11 +343,22 @@ mod tests {
     }
 
     #[test]
-    fn polys_drops_partial_tail() {
+    fn message_codec_matches_width_1() {
+        let m: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(0x5B) ^ 0xA6);
+        let p = byte_decode_msg(&m);
+        assert_eq!(p, byte_decode::<1>(&m.map(|b| [b])));
+        let mut out = [0xFFu8; 32];
+        byte_encode_msg(&p, &mut out);
+        assert_eq!(out, m);
+    }
+
+    #[test]
+    fn poly_rows_needs_every_row() {
         let buf = vec![0u8; 32 * 12 * 2 - 1];
-        assert_eq!(polys::<12>(&buf).len(), 1);
-        let buf = vec![0u8; 32 * 12 * 2];
-        assert_eq!(polys::<12>(&buf).len(), 2);
+        assert!(poly_rows::<12, 2>(&buf).is_none());
+        assert!(poly_rows::<12, 1>(&buf).is_some());
+        let buf = vec![0u8; 32 * 12 * 2 + 5];
+        assert!(poly_rows::<12, 2>(&buf).is_some());
     }
 
     #[test]

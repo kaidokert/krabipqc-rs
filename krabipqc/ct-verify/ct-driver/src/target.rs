@@ -57,13 +57,8 @@ const COMMON: &[(&str, &str)] = &[
     ("Shake128Stream::squeeze", r"8krabipqc7hashingNt\w*_14Shake128Stream7squeeze$"),
     ("Shake256Stream::new", r"8krabipqc7hashingNt\w*_14Shake256Stream3new$"),
     ("Shake256Stream::squeeze", r"8krabipqc7hashingNt\w*_14Shake256Stream7squeeze$"),
-    ("encoding::byte_decode<12>", r"8krabipqc5mlkem8encoding11byte_decodeKjc_E"),
-    ("encoding::byte_decode<10>", r"8krabipqc5mlkem8encoding11byte_decodeKja_E"),
-    ("encoding::byte_decode<4>", r"8krabipqc5mlkem8encoding11byte_decodeKj4_E"),
-    ("encoding::byte_decode<1>", r"8krabipqc5mlkem8encoding11byte_decodeKj1_E"),
-    ("encoding::byte_encode<10>", r"8krabipqc5mlkem8encoding11byte_encodeKja_E"),
-    ("encoding::byte_encode<4>", r"8krabipqc5mlkem8encoding11byte_encodeKj4_E"),
-    ("encoding::byte_encode<1>", r"8krabipqc5mlkem8encoding11byte_encodeKj1_E"),
+    ("encoding::unpack_bits", krabipqc!("5mlkem8encoding11unpack_bits")),
+    ("encoding::pack_bits", krabipqc!("5mlkem8encoding9pack_bits")),
     ("ntt::ntt<Ct>", krabipqc_ct!("5mlkem3ntt3ntt")),
     ("ntt::inv_ntt<Ct>", krabipqc_ct!("5mlkem3ntt7inv_ntt")),
     ("ntt::mul_ntt<Ct>", krabipqc_ct!("5mlkem3ntt7mul_ntt")),
@@ -138,8 +133,8 @@ struct Target {
 ///   accumulator and never branches on it;
 /// - the flag of the unrolled K = 2 outer loops (1 on entry, then 0);
 /// - `Result` discriminants of the internal sampling calls;
-/// - in the byte codecs, the bit counter of each eight-coefficient group and
-///   the position in its `D`-byte chunk;
+/// - in `pack_bits`/`unpack_bits`, the coefficient count, the pending-bit
+///   count and the position in the fixed-length byte buffer;
 /// - the shorter of two public lengths, where a `zip` over the K rows stays
 ///   out of line (riscv32 at "z");
 /// - the sponge's cursor position and input/output lengths against the
@@ -161,40 +156,40 @@ const TARGETS: &[Target] = &[
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 52, 2, 12, 12, 3, 2, 5, 5, 5, 4, 4, 4, 5, 5, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
-        z: &[1, 24, 2, 13, 13, 8, 1, 10, 4, 4, 4, 4, 3, 3, 3, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
+        s: &[1, 54, 2, 12, 12, 3, 2, 5, 3, 3, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        z: &[1, 22, 2, 13, 13, 8, 1, 10, 3, 2, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
         triple: "thumbv7m-none-eabi",
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 52, 2, 12, 12, 3, 2, 5, 5, 5, 4, 4, 4, 5, 5, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
-        z: &[1, 24, 2, 13, 13, 8, 1, 10, 4, 4, 4, 4, 3, 3, 3, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
+        s: &[1, 54, 2, 12, 12, 3, 2, 5, 3, 3, 6, 6, 5, 10, 6, 4, 3, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        z: &[1, 22, 2, 13, 13, 8, 1, 10, 3, 2, 5, 5, 5, 8, 5, 4, 3, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
         triple: "thumbv6m-none-eabi",
         priority: 2,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[1, 58, 2, 12, 12, 3, 2, 5, 5, 5, 4, 4, 4, 5, 5, 10, 10, 14, 20, 9, 7, 3, 6, 2, 0, 13, 2, 11, 2, 0, 2, 2],
-        z: &[1, 30, 2, 13, 13, 8, 1, 10, 4, 4, 4, 4, 4, 4, 4, 6, 6, 13, 16, 8, 5, 3, 0, 0, 0, 14, 2, 12, 2, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 0, 0, 1, 1, 1, 2, 2],
+        s: &[1, 60, 2, 12, 12, 3, 2, 5, 3, 4, 10, 10, 14, 20, 9, 7, 3, 6, 2, 0, 13, 2, 11, 2, 0, 2, 2],
+        z: &[1, 28, 2, 13, 13, 8, 1, 10, 3, 3, 6, 6, 13, 16, 8, 5, 3, 0, 0, 0, 14, 2, 12, 2, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 0, 0, 1, 1, 1, 2, 2],
     },
     Target {
         triple: "riscv32imc-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[1, 52, 2, 12, 12, 3, 2, 5, 6, 6, 5, 4, 5, 6, 6, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
-        z: &[1, 43, 3, 17, 17, 8, 2, 10, 5, 5, 4, 4, 5, 5, 5, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
+        s: &[1, 54, 2, 12, 12, 3, 2, 5, 3, 4, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[1, 39, 3, 17, 17, 8, 2, 10, 4, 4, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
     Target {
         triple: "riscv32imac-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[1, 52, 2, 12, 12, 3, 2, 5, 6, 6, 5, 4, 5, 6, 6, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
-        z: &[1, 43, 3, 17, 17, 8, 2, 10, 5, 5, 4, 4, 5, 5, 5, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
+        s: &[1, 54, 2, 12, 12, 3, 2, 5, 3, 4, 8, 8, 7, 14, 7, 5, 3, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[1, 39, 3, 17, 17, 8, 2, 10, 4, 4, 8, 8, 8, 12, 8, 5, 3, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
 ];
 
