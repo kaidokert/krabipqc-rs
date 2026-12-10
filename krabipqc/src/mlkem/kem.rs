@@ -300,10 +300,14 @@ mod tests {
         encaps_internal_impl::<3, 10, 4, Nct>(params, &ek, &[3u8; 32], &mut ss_enc, &mut ct)
             .unwrap();
 
-        // should yield the implicit-rejection key, not the original shared secret.
+        // should yield the implicit-rejection key J(z || c), not the
+        // original shared secret.
         ct[0] ^= 1;
         let mut ss_dec = [0u8; SS_BYTES];
         decaps_internal_impl::<3, 10, 4, Nct>(params, &dk, &ct, &mut ss_dec).unwrap();
+        let mut k_bar = [0u8; SS_BYTES];
+        shake256(&[&z, &ct], &mut k_bar);
+        assert_eq!(ss_dec, k_bar);
         assert_ne!(ss_dec, ss_enc);
     }
 }
