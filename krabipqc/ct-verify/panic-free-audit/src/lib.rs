@@ -1,5 +1,5 @@
-//! Linker-DCE audit for the krabipqc ML-KEM decaps and ML-DSA keygen and
-//! sign paths.
+//! Linker-DCE audit for the krabipqc ML-KEM keygen, encaps and decaps and
+//! ML-DSA keygen, sign and HashML-DSA sign paths.
 //!
 //! Each `#[no_mangle] pub extern "C"` symbol exercises one operation the
 //! way a deployed consumer would: a `Result` is handled with `if let Ok`
@@ -22,9 +22,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 use core::hint::black_box;
+use core::slice;
 use krabipqc::{
-    KeyGenSeed, SigningRandomness, ml_dsa_44, ml_dsa_65, ml_dsa_87, ml_kem_512, ml_kem_768,
-    ml_kem_1024,
+    KeyGenSeed, PreHash, SigningRandomness, ml_dsa_44, ml_dsa_65, ml_dsa_87, ml_kem_512,
+    ml_kem_768, ml_kem_1024,
 };
 
 /// Audit: ML-KEM-512 Decaps. Exercises the full `dk`-decoded decaps path.
@@ -75,6 +76,123 @@ pub unsafe extern "C" fn audit__mlkem_decaps__1024(
     unsafe { *out_ptr = black_box(ss) }
 }
 
+/// Audit: ML-KEM-512 KeyGen.
+///
+/// # Safety
+/// `d_ptr`, `z_ptr` (32 B), `ek_ptr` (800 B) and `dk_ptr` (1632 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_keygen__512(
+    d_ptr: *const [u8; 32],
+    z_ptr: *const [u8; 32],
+    ek_ptr: *mut [u8; ml_kem_512::EK_BYTES],
+    dk_ptr: *mut [u8; ml_kem_512::DK_BYTES],
+) {
+    let (ek, dk) =
+        ml_kem_512::keygen_from_seed(black_box(unsafe { &*d_ptr }), black_box(unsafe { &*z_ptr }));
+    unsafe {
+        *ek_ptr = black_box(ek);
+        *dk_ptr = black_box(dk);
+    }
+}
+
+/// Audit: ML-KEM-512 Encaps.
+///
+/// # Safety
+/// `ek_ptr` (800 B), `m_ptr` (32 B), `ss_ptr` (32 B) and `ct_ptr` (768 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_encaps__512(
+    ek_ptr: *const [u8; ml_kem_512::EK_BYTES],
+    m_ptr: *const [u8; 32],
+    ss_ptr: *mut [u8; 32],
+    ct_ptr: *mut [u8; ml_kem_512::CT_BYTES],
+) {
+    let ek = black_box(unsafe { &*ek_ptr });
+    if let Ok((ss, ct)) = ml_kem_512::encaps_from_seed(ek, black_box(unsafe { &*m_ptr })) {
+        unsafe {
+            *ss_ptr = black_box(ss);
+            *ct_ptr = black_box(ct);
+        }
+    }
+}
+
+/// Audit: ML-KEM-768 KeyGen.
+///
+/// # Safety
+/// `d_ptr`, `z_ptr` (32 B), `ek_ptr` (1184 B) and `dk_ptr` (2400 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_keygen__768(
+    d_ptr: *const [u8; 32],
+    z_ptr: *const [u8; 32],
+    ek_ptr: *mut [u8; ml_kem_768::EK_BYTES],
+    dk_ptr: *mut [u8; ml_kem_768::DK_BYTES],
+) {
+    let (ek, dk) =
+        ml_kem_768::keygen_from_seed(black_box(unsafe { &*d_ptr }), black_box(unsafe { &*z_ptr }));
+    unsafe {
+        *ek_ptr = black_box(ek);
+        *dk_ptr = black_box(dk);
+    }
+}
+
+/// Audit: ML-KEM-768 Encaps.
+///
+/// # Safety
+/// `ek_ptr` (1184 B), `m_ptr` (32 B), `ss_ptr` (32 B) and `ct_ptr` (1088 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_encaps__768(
+    ek_ptr: *const [u8; ml_kem_768::EK_BYTES],
+    m_ptr: *const [u8; 32],
+    ss_ptr: *mut [u8; 32],
+    ct_ptr: *mut [u8; ml_kem_768::CT_BYTES],
+) {
+    let ek = black_box(unsafe { &*ek_ptr });
+    if let Ok((ss, ct)) = ml_kem_768::encaps_from_seed(ek, black_box(unsafe { &*m_ptr })) {
+        unsafe {
+            *ss_ptr = black_box(ss);
+            *ct_ptr = black_box(ct);
+        }
+    }
+}
+
+/// Audit: ML-KEM-1024 KeyGen.
+///
+/// # Safety
+/// `d_ptr`, `z_ptr` (32 B), `ek_ptr` (1568 B) and `dk_ptr` (3168 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_keygen__1024(
+    d_ptr: *const [u8; 32],
+    z_ptr: *const [u8; 32],
+    ek_ptr: *mut [u8; ml_kem_1024::EK_BYTES],
+    dk_ptr: *mut [u8; ml_kem_1024::DK_BYTES],
+) {
+    let (ek, dk) =
+        ml_kem_1024::keygen_from_seed(black_box(unsafe { &*d_ptr }), black_box(unsafe { &*z_ptr }));
+    unsafe {
+        *ek_ptr = black_box(ek);
+        *dk_ptr = black_box(dk);
+    }
+}
+
+/// Audit: ML-KEM-1024 Encaps.
+///
+/// # Safety
+/// `ek_ptr` (1568 B), `m_ptr` (32 B), `ss_ptr` (32 B) and `ct_ptr` (1568 B) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mlkem_encaps__1024(
+    ek_ptr: *const [u8; ml_kem_1024::EK_BYTES],
+    m_ptr: *const [u8; 32],
+    ss_ptr: *mut [u8; 32],
+    ct_ptr: *mut [u8; ml_kem_1024::CT_BYTES],
+) {
+    let ek = black_box(unsafe { &*ek_ptr });
+    if let Ok((ss, ct)) = ml_kem_1024::encaps_from_seed(ek, black_box(unsafe { &*m_ptr })) {
+        unsafe {
+            *ss_ptr = black_box(ss);
+            *ct_ptr = black_box(ct);
+        }
+    }
+}
+
 /// Audit: ML-DSA-44 KeyGen.
 ///
 /// # Safety
@@ -94,22 +212,52 @@ pub unsafe extern "C" fn audit__mldsa_keygen__44(
     }
 }
 
-/// Audit: ML-DSA-44 Sign over a 64-byte message with an empty context.
+/// Audit: ML-DSA-44 Sign. Message and context lengths are runtime values,
+/// so the context-length check and `M'` assembly are not folded away.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `m_ptr` (64 B), `rnd_ptr` (32 B) and `sig_ptr`
-/// (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_sign__44(
     sk_ptr: *const [u8; ml_dsa_44::SK_BYTES],
-    m_ptr: *const [u8; 64],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_44::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let m = black_box(unsafe { &*m_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_44::sign(sk, m, b"", &SigningRandomness(rnd)) {
+    if let Ok(sig) = ml_dsa_44::sign(sk, m, ctx, &SigningRandomness(rnd)) {
+        unsafe { *sig_ptr = black_box(sig) }
+    }
+}
+
+/// Audit: ML-DSA-44 HashML-DSA Sign over a SHA-512 digest, with a runtime
+/// context length.
+///
+/// # Safety
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_sign__44(
+    sk_ptr: *const [u8; ml_dsa_44::SK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    rnd_ptr: *const [u8; 32],
+    sig_ptr: *mut [u8; ml_dsa_44::SIG_BYTES],
+) {
+    let sk = black_box(unsafe { &*sk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let rnd = black_box(unsafe { *rnd_ptr });
+    if let Ok(sig) = ml_dsa_44::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
+    {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }
@@ -133,22 +281,52 @@ pub unsafe extern "C" fn audit__mldsa_keygen__65(
     }
 }
 
-/// Audit: ML-DSA-65 Sign over a 64-byte message with an empty context.
+/// Audit: ML-DSA-65 Sign. Message and context lengths are runtime values,
+/// so the context-length check and `M'` assembly are not folded away.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `m_ptr` (64 B), `rnd_ptr` (32 B) and `sig_ptr`
-/// (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_sign__65(
     sk_ptr: *const [u8; ml_dsa_65::SK_BYTES],
-    m_ptr: *const [u8; 64],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_65::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let m = black_box(unsafe { &*m_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_65::sign(sk, m, b"", &SigningRandomness(rnd)) {
+    if let Ok(sig) = ml_dsa_65::sign(sk, m, ctx, &SigningRandomness(rnd)) {
+        unsafe { *sig_ptr = black_box(sig) }
+    }
+}
+
+/// Audit: ML-DSA-65 HashML-DSA Sign over a SHA-512 digest, with a runtime
+/// context length.
+///
+/// # Safety
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_sign__65(
+    sk_ptr: *const [u8; ml_dsa_65::SK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    rnd_ptr: *const [u8; 32],
+    sig_ptr: *mut [u8; ml_dsa_65::SIG_BYTES],
+) {
+    let sk = black_box(unsafe { &*sk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let rnd = black_box(unsafe { *rnd_ptr });
+    if let Ok(sig) = ml_dsa_65::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
+    {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }
@@ -172,22 +350,52 @@ pub unsafe extern "C" fn audit__mldsa_keygen__87(
     }
 }
 
-/// Audit: ML-DSA-87 Sign over a 64-byte message with an empty context.
+/// Audit: ML-DSA-87 Sign. Message and context lengths are runtime values,
+/// so the context-length check and `M'` assembly are not folded away.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `m_ptr` (64 B), `rnd_ptr` (32 B) and `sig_ptr`
-/// (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_sign__87(
     sk_ptr: *const [u8; ml_dsa_87::SK_BYTES],
-    m_ptr: *const [u8; 64],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_87::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let m = black_box(unsafe { &*m_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_87::sign(sk, m, b"", &SigningRandomness(rnd)) {
+    if let Ok(sig) = ml_dsa_87::sign(sk, m, ctx, &SigningRandomness(rnd)) {
+        unsafe { *sig_ptr = black_box(sig) }
+    }
+}
+
+/// Audit: ML-DSA-87 HashML-DSA Sign over a SHA-512 digest, with a runtime
+/// context length.
+///
+/// # Safety
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_sign__87(
+    sk_ptr: *const [u8; ml_dsa_87::SK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    rnd_ptr: *const [u8; 32],
+    sig_ptr: *mut [u8; ml_dsa_87::SIG_BYTES],
+) {
+    let sk = black_box(unsafe { &*sk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let rnd = black_box(unsafe { *rnd_ptr });
+    if let Ok(sig) = ml_dsa_87::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
+    {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }

@@ -10,25 +10,26 @@ use crate::field_ext::FieldExt;
 use crate::params::ZETA;
 use crate::params::{N, Q, Q_N_PRIME, Q_R2_MOD_Q};
 use crate::poly::Poly;
-use crate::sb::sb_sub;
 #[cfg(test)]
 use modmath::basic;
 
 /// One NTT layer: splits `coeffs` into blocks of `2 * len` and applies
 /// `butterfly(zeta, a, b)` to each pair `(j, j + len)` of a block, with the
-/// next zeta per block. Shared by the ML-DSA and ML-KEM transforms.
+/// next zeta per block. Shared by the ML-DSA and ML-KEM transforms, which
+/// pass `len` = a power of two up to 128 and one zeta per block.
 ///
 /// Blocks are cut with `split_at_mut_checked` rather than indexed, so no
-/// bounds-check panic is reachable; for the power-of-two lengths both
-/// transforms pass, every split succeeds.
+/// bounds-check panic is reachable. A `len` outside that range would stop
+/// at the first block that does not fit; the unit tests pin that every
+/// layer the transforms run covers all 256 coefficients.
 #[inline(always)]
 pub(crate) fn butterfly_layer(
-    coeffs: &mut [u32],
+    coeffs: &mut [u32; 256],
     len: usize,
     zetas: impl Iterator<Item = u32>,
     mut butterfly: impl FnMut(u32, &mut u32, &mut u32),
 ) {
-    let mut rest = coeffs;
+    let mut rest: &mut [u32] = coeffs;
     for zeta in zetas {
         let Some((block, tail)) = core::mem::take(&mut rest).split_at_mut_checked(2 * len) else {
             return;
@@ -44,10 +45,13 @@ pub(crate) fn butterfly_layer(
 }
 
 /// The zetas of the layer with `blocks` blocks: `zetas[blocks..2·blocks]`.
-/// Empty for an out-of-range `blocks`, which the transforms never pass.
+/// Empty when that range is not inside `zetas`.
 #[inline(always)]
 pub(crate) fn layer_zetas(zetas: &[u32], blocks: usize) -> &[u32] {
-    zetas.get(blocks..2 * blocks).unwrap_or(&[])
+    let Some(end) = blocks.checked_mul(2) else {
+        return &[];
+    };
+    zetas.get(blocks..end).unwrap_or(&[])
 }
 
 #[inline]
@@ -173,19 +177,18 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     for c in p.coeffs.iter_mut() {
         *c = reduce::<P>(*c);
     }
-    // Layer with block length 2·len has `blocks` = 128 / len blocks and
-    // uses zetas[blocks..2·blocks] in order.
-    let mut len: usize = 128;
-    let mut blocks: usize = 1;
-    while len >= 1 {
+    // Layer `layer` has 2^layer blocks of 2·len coefficients and uses
+    // zetas[blocks..2·blocks] in order. Deriving both from one counter lets
+    // the compiler see the slice is in range and len is nonzero.
+    for layer in 0..8 {
+        let len: usize = 128 >> layer;
+        let blocks: usize = 1 << layer;
         let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().copied();
         butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
             let t = mul_mont::<P>(zeta, *b);
             *b = sub_mont::<P>(*a, t);
             *a = add_mont::<P>(*a, t);
         });
-        len /= 2;
-        blocks *= 2;
     }
 }
 
@@ -197,20 +200,20 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
 /// in canonical form.
 pub fn inv_ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     // The forward layers in reverse, each walking its zetas backwards.
-    let mut len: usize = 1;
-    let mut blocks: usize = N / 2;
-    while len < N {
+    // ZETAS_MONT[1..] are public constants in 1..q, so Q - z is their
+    // negation without a constant-time subtraction.
+    for layer in 0..8 {
+        let len: usize = 1 << layer;
+        let blocks: usize = 128 >> layer;
         let zetas = layer_zetas(&ZETAS_MONT, blocks)
             .iter()
             .rev()
-            .map(|&z| sb_sub(0, z, Q));
+            .map(|&z| Q - z);
         butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
             let (x, y) = (*a, *b);
             *a = add_mont::<P>(x, y);
             *b = mul_mont::<P>(zeta, sub_mont::<P>(x, y));
         });
-        len *= 2;
-        blocks /= 2;
     }
     for c in p.coeffs.iter_mut() {
         *c = mul_mont::<P>(N_INV, *c);
@@ -231,6 +234,55 @@ mod tests {
     use super::*;
 
     use const_num_traits::{Ct, Nct};
+
+    /// Every layer either transform runs gets one zeta per block and its
+    /// blocks tile all 256 coefficients, so `butterfly_layer` never stops
+    /// early on them.
+    #[test]
+    fn layers_cover_every_coefficient() {
+        // (len, blocks) for ML-DSA forward/inverse and ML-KEM forward/inverse.
+        let layers = (0..8)
+            .flat_map(|l| [(128usize >> l, 1usize << l), (1 << l, 128 >> l)])
+            .chain((0..7).flat_map(|l| [(128usize >> l, 1usize << l), (2 << l, 64 >> l)]));
+        for (len, blocks) in layers {
+            assert_eq!(layer_zetas(&ZETAS_MONT, blocks).len(), blocks);
+            assert_eq!(blocks * 2 * len, N);
+            let mut coeffs = [0u32; 256];
+            let zetas = core::iter::repeat_n(1, blocks);
+            butterfly_layer(&mut coeffs, len, zetas, |_, a, b| {
+                *a += 1;
+                *b += 1;
+            });
+            assert!(coeffs.iter().all(|&c| c == 1), "len {len}");
+        }
+    }
+
+    #[test]
+    fn layer_zetas_out_of_range_is_empty() {
+        assert!(layer_zetas(&ZETAS_MONT, 256).is_empty());
+        assert!(layer_zetas(&ZETAS_MONT, usize::MAX).is_empty());
+        assert!(layer_zetas(&ZETAS_MONT, usize::MAX / 2 + 1).is_empty());
+    }
+
+    /// `butterfly_layer` stops at the first block that does not fit rather
+    /// than reading past the polynomial.
+    #[test]
+    fn butterfly_layer_stops_at_short_block() {
+        let mut coeffs = [0u32; 256];
+        butterfly_layer(&mut coeffs, 100, core::iter::repeat_n(1, 3), |_, a, b| {
+            *a += 1;
+            *b += 1;
+        });
+        assert!(coeffs[..200].iter().all(|&c| c == 1));
+        assert!(coeffs[200..].iter().all(|&c| c == 0));
+    }
+
+    /// `inv_ntt` negates zetas as `Q - z`, which needs every zeta it reads
+    /// to be in 1..q.
+    #[test]
+    fn zetas_mont_in_open_range() {
+        assert!(ZETAS_MONT[1..].iter().all(|&z| z > 0 && z < Q));
+    }
 
     #[test]
     fn bitrev8_known() {

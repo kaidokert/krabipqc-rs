@@ -169,36 +169,33 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     for c in p.coeffs.iter_mut() {
         *c = reduce::<P>(*c);
     }
-    // Layer with block length 2·len has `blocks` = 128 / len blocks and
-    // uses zetas[blocks..2·blocks] in order.
-    let mut len: usize = 128;
-    let mut blocks: usize = 1;
-    while len >= 2 {
+    // Layer `layer` has 2^layer blocks of 2·len coefficients and uses
+    // zetas[blocks..2·blocks] in order. Deriving both from one counter lets
+    // the compiler see the slice is in range and len is nonzero.
+    for layer in 0..7 {
+        let len: usize = 128 >> layer;
+        let blocks: usize = 1 << layer;
         let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().copied();
         butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
             let t = mul_mont_p::<P>(zeta, *b);
             *b = sub_mont::<P>(*a, t);
             *a = add_mont::<P>(*a, t);
         });
-        len /= 2;
-        blocks *= 2;
     }
 }
 
 /// Inverse NTT (FIPS 203 Algorithm 10).
 pub fn inv_ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     // The forward layers in reverse, each walking its zetas backwards.
-    let mut len: usize = 2;
-    let mut blocks: usize = 64;
-    while len <= 128 {
+    for layer in 0..7 {
+        let len: usize = 2 << layer;
+        let blocks: usize = 64 >> layer;
         let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().rev().copied();
         butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
             let (x, y) = (*a, *b);
             *a = add_mont::<P>(x, y);
             *b = mul_mont_p::<P>(zeta, sub_mont::<P>(y, x));
         });
-        len *= 2;
-        blocks /= 2;
     }
     for c in p.coeffs.iter_mut() {
         *c = mul_mont_p::<P>(N_INV_128, *c);

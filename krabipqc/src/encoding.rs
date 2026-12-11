@@ -226,10 +226,9 @@ pub(crate) fn decode_sk_secrets<const K: usize, const L: usize>(
 /// the `lowmem` sign path which re-derives one secret row at a time
 /// inside the kappa loop instead of holding the `s1_hat` / `s2_hat` /
 /// `t0_hat` PolyVecs. The three regions are carved once with
-/// `split_at_checked`; each row is `chunks_exact(..).nth(i)`, so no byte
-/// offset is computed and a malformed key or out-of-range row yields
-/// `BufferTooSmall` rather than panicking. Holds only borrows of `sk`,
-/// so the reader itself costs no secret stack.
+/// `split_at_checked` and each row with [`sk_row`], so a malformed key or
+/// out-of-range row yields `BufferTooSmall` rather than panicking. Holds
+/// only borrows of `sk`, so the reader itself costs no secret stack.
 #[cfg(feature = "lowmem")]
 pub(crate) struct SkSecretReader<'a> {
     s1: &'a [u8],
@@ -265,10 +264,6 @@ impl<'a> SkSecretReader<'a> {
         let s_chunk = eta_bits.saturating_mul(32);
         let (t0_b, t0_bits) = sk_t0_packing();
         let t0_chunk = t0_bits.saturating_mul(32);
-        // A degenerate (eta = 0) parameter set would make every row empty.
-        if s_chunk == 0 || t0_chunk == 0 {
-            return Err(EncodeError::BufferTooSmall);
-        }
         let body = sk.get(128..).ok_or(EncodeError::BufferTooSmall)?;
         let (s1, rest) = body
             .split_at_checked(s_chunk.saturating_mul(L))
@@ -654,5 +649,43 @@ mod tests {
     #[test]
     fn sk_roundtrip_87() {
         sk_roundtrip(&ML_DSA_87);
+    }
+
+    #[cfg(feature = "lowmem")]
+    #[test]
+    fn sk_row_bounds() {
+        let bytes: [u8; 10] = core::array::from_fn(|i| i as u8);
+        assert_eq!(sk_row(&bytes, 3, 0), Ok(&bytes[0..3]));
+        assert_eq!(sk_row(&bytes, 3, 2), Ok(&bytes[6..9]));
+        // Row 3 would end at byte 12; the slice has 10.
+        assert_eq!(sk_row(&bytes, 3, 3), Err(EncodeError::BufferTooSmall));
+        assert_eq!(
+            sk_row(&bytes, 3, usize::MAX),
+            Err(EncodeError::BufferTooSmall)
+        );
+        assert_eq!(
+            sk_row(&bytes, usize::MAX, 1),
+            Err(EncodeError::BufferTooSmall)
+        );
+        assert_eq!(
+            sk_row(&bytes, usize::MAX, 0),
+            Err(EncodeError::BufferTooSmall)
+        );
+    }
+
+    /// A truncated sk fails when the reader is built, and a row past the
+    /// last one fails on access.
+    #[cfg(feature = "lowmem")]
+    #[test]
+    fn sk_secret_reader_rejects_short_key_and_bad_row() {
+        let sk = [0u8; ML_DSA_44.sk_bytes];
+        assert!(SkSecretReader::new(&ML_DSA_44, &sk[..sk.len() - 1]).is_err());
+        let reader = SkSecretReader::new(&ML_DSA_44, &sk).unwrap();
+        assert!(reader.s1_row(3).is_ok());
+        assert!(reader.s1_row(4).is_err());
+        assert!(reader.s2_row(3).is_ok());
+        assert!(reader.s2_row(4).is_err());
+        assert!(reader.t0_row(3).is_ok());
+        assert!(reader.t0_row(4).is_err());
     }
 }
