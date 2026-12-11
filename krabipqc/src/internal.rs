@@ -112,8 +112,8 @@ where
     sign_internal_impl_pieces::<K, L, P>(params, sk, &[m_prime], rnd, sig_out)
 }
 
-/// Most `M'` pieces sign and verify accept: the absorb list is a
-/// fixed-size array (no_std, no resize).
+/// The largest number of `M'` pieces sign and verify accept: the absorb
+/// list is a fixed-size array (no_std, no resize).
 const MAX_M_PRIME_PIECES: usize = 6;
 
 /// `mu = H(tr || M', 64)` (FIPS 204 Alg 7 line 6, Alg 8 line 7) with `M'`
