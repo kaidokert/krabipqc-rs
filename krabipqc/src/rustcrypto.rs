@@ -10,10 +10,7 @@
 //!
 //! Trait methods route through the corresponding [`crate::ml_kem_512`] /
 //! [`crate::ml_dsa_44`] / etc. facades. The ML-KEM paths cannot fail once
-//! an `Ek` or `Dk` exists, since construction runs the modulus check. The
-//! infallible ML-DSA trait paths cross a structurally-unreachable
-//! `EncodeError` arm via `.expect` so a mismatched const-generic pinning
-//! surfaces loudly in debug.
+//! an `Ek` or `Dk` exists, since construction runs the modulus check.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -107,8 +104,10 @@ pub trait MlDsaParams:
 
     #[doc(hidden)]
     fn dsa_keygen(
-        xi: &[u8; 32],
-    ) -> Result<(Array<u8, Self::PkSize>, Array<u8, Self::SkSize>), crate::EncodeError>;
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    );
     #[doc(hidden)]
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -281,10 +280,11 @@ impl MlDsaParams for MlDsa44 {
     type SigSize = sizes::U2420;
 
     fn dsa_keygen(
-        xi: &[u8; 32],
-    ) -> Result<(Array<u8, Self::PkSize>, Array<u8, Self::SkSize>), crate::EncodeError> {
-        let (pk, sk) = crate::ml_dsa_44::keygen_from_seed(&crate::KeyGenSeed(*xi))?;
-        Ok((Array::from(pk), Array::from(sk)))
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_44::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -329,10 +329,11 @@ impl MlDsaParams for MlDsa65 {
     type SigSize = sizes::U3309;
 
     fn dsa_keygen(
-        xi: &[u8; 32],
-    ) -> Result<(Array<u8, Self::PkSize>, Array<u8, Self::SkSize>), crate::EncodeError> {
-        let (pk, sk) = crate::ml_dsa_65::keygen_from_seed(&crate::KeyGenSeed(*xi))?;
-        Ok((Array::from(pk), Array::from(sk)))
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_65::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -377,10 +378,11 @@ impl MlDsaParams for MlDsa87 {
     type SigSize = sizes::U4627;
 
     fn dsa_keygen(
-        xi: &[u8; 32],
-    ) -> Result<(Array<u8, Self::PkSize>, Array<u8, Self::SkSize>), crate::EncodeError> {
-        let (pk, sk) = crate::ml_dsa_87::keygen_from_seed(&crate::KeyGenSeed(*xi))?;
-        Ok((Array::from(pk), Array::from(sk)))
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_87::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -653,16 +655,16 @@ impl<P: MlDsaParams> RandomizedSigner<MlDsaSignature<P>> for MlDsaSigner<P> {
 
 impl<P: MlDsaParams> Generate for MlDsaSigner<P> {
     fn try_generate_from_rng<R: TryCryptoRng + ?Sized>(rng: &mut R) -> Result<Self, R::Error> {
-        let mut xi = Zeroizing::new([0u8; 32]);
-        rng.try_fill_bytes(&mut *xi)?;
-        // dsa_keygen is infallible on facade-pinned buffer sizes; the trait's R::Error
-        // cannot carry EncodeError, so a breaking where bound would be required to propagate it.
-        let (pk_bytes, sk_bytes) =
-            P::dsa_keygen(&xi).expect("dsa_keygen infallible on facade-pinned buffer sizes");
-        Ok(Self {
-            sk: Zeroizing::new(sk_bytes),
-            vk: MlDsaVerifier { pk: pk_bytes },
-        })
+        let mut xi = Zeroizing::new(crate::KeyGenSeed([0u8; 32]));
+        rng.try_fill_bytes(&mut xi.0)?;
+        let mut signer = Self {
+            sk: Zeroizing::new(Array::default()),
+            vk: MlDsaVerifier {
+                pk: Array::default(),
+            },
+        };
+        P::dsa_keygen(&xi, &mut signer.vk.pk, &mut signer.sk);
+        Ok(signer)
     }
 }
 
@@ -842,7 +844,7 @@ mod tests {
     #[test]
     fn mldsa44_signer_from_keypair_and_debug() {
         let (pk_bytes, sk_bytes) =
-            crate::ml_dsa_44::keygen_from_seed(&crate::KeyGenSeed([0x42u8; 32])).unwrap();
+            crate::ml_dsa_44::keygen_from_seed(&crate::KeyGenSeed([0x42u8; 32]));
         let sk_arr = Array::from(sk_bytes);
         let pk_arr = Array::from(pk_bytes);
         let signer = MlDsaSigner::<MlDsa44>::from_keypair(&sk_arr, &pk_arr);

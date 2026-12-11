@@ -16,7 +16,7 @@ fn main() {
     let mut mp = vec![0u8, 0u8];
     mp.extend_from_slice(MESSAGE);
 
-    let (pk, sk) = ml_dsa_44::keygen_from_seed(&KeyGenSeed(XI)).unwrap();
+    let (pk, sk) = ml_dsa_44::keygen_from_seed(&KeyGenSeed(XI));
     let sig = ml_dsa_44::sign_msg_repr(&sk, &mp, &SigningRandomness(RND)).unwrap();
     assert!(ml_dsa_44::verify_msg_repr(&pk, &mp, &sig));
 
@@ -64,7 +64,7 @@ fn main() {
     print_arr("KEM_SS", &ss_encaps);
 
     // ML-DSA-65 deterministic vector.
-    let (pk_65, sk_65) = ml_dsa_65::keygen_from_seed(&KeyGenSeed(XI)).unwrap();
+    let (pk_65, sk_65) = ml_dsa_65::keygen_from_seed(&KeyGenSeed(XI));
     let sig_65 = ml_dsa_65::sign_msg_repr(&sk_65, &mp, &SigningRandomness(RND)).unwrap();
     assert!(ml_dsa_65::verify_msg_repr(&pk_65, &mp, &sig_65));
     println!("// ML-DSA-65 pk:");
@@ -75,7 +75,7 @@ fn main() {
     print_arr("SIG_65", &sig_65);
 
     // ML-DSA-87 deterministic vector.
-    let (pk_87, sk_87) = ml_dsa_87::keygen_from_seed(&KeyGenSeed(XI)).unwrap();
+    let (pk_87, sk_87) = ml_dsa_87::keygen_from_seed(&KeyGenSeed(XI));
     let sig_87 = ml_dsa_87::sign_msg_repr(&sk_87, &mp, &SigningRandomness(RND)).unwrap();
     assert!(ml_dsa_87::verify_msg_repr(&pk_87, &mp, &sig_87));
     println!("// ML-DSA-87 pk:");

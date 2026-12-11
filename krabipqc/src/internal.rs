@@ -7,12 +7,14 @@
 //! leaks nothing.
 
 use const_num_traits::Personality;
+use zerocopy::IntoBytes;
 use zeroize::Zeroizing;
 
 use crate::blinding;
 use crate::encoding;
 use crate::field_ext::FieldExt;
 use crate::hashing::shake256;
+use crate::layout::{PublicKey, SecretKey};
 use crate::ntt;
 use crate::params::{
     D, MAX_CTILDE_BYTES, MAX_W1_PACKED_BYTES, N, Params, Q, Q_N_PRIME, Q_R2_MOD_Q,
@@ -27,23 +29,16 @@ use modmath::basic;
 
 /// KeyGen_internal (FIPS 204 Alg 6), generic over personality `P`.
 ///
-/// `xi` is the secret 32-byte seed. `pk_out` is filled with the
-/// canonical pk byte string; `sk_out` with the canonical sk byte
-/// string. Returns `Err(EncodeError::BufferTooSmall)` if either
-/// output length doesn't match the parameter set.
-pub fn keygen_internal_impl<const K: usize, const L: usize, P>(
+/// `xi` is the secret 32-byte seed; `pk_out` and `sk_out` receive the
+/// encoded keys. `S` is the `s1` / `s2` packing width of `params.eta`.
+pub fn keygen_internal_impl<const K: usize, const L: usize, const S: usize, P>(
     params: &Params<K, L>,
     xi: &[u8; 32],
-    pk_out: &mut [u8],
-    sk_out: &mut [u8],
-) -> Result<(), encoding::EncodeError>
-where
+    pk_out: &mut PublicKey<K>,
+    sk_out: &mut SecretKey<K, L, S>,
+) where
     P: Personality + FieldExt<P>,
 {
-    if pk_out.len() != params.pk_bytes || sk_out.len() != params.sk_bytes {
-        return Err(encoding::EncodeError::BufferTooSmall);
-    }
-
     // Everything derived from `xi` is zeroize-on-drop; `rho` is public
     // (it lands in pk).
     let mut seed_out = Zeroizing::new([0u8; SEED_EXPAND_BYTES]);
@@ -86,11 +81,10 @@ where
     let (t1, t0) = power2round_vec(&t);
     let t0: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(t0);
 
-    encoding::pk_encode(&rho, &t1, pk_out)?;
+    encoding::pk_encode(&rho, &t1, pk_out);
     let mut tr = [0u8; 64];
-    shake256(&[pk_out], &mut tr);
-    encoding::sk_encode(params, &rho, &big_k, &tr, &s1, &s2, &t0, sk_out)?;
-    Ok(())
+    shake256(&[pk_out.as_bytes()], &mut tr);
+    encoding::sk_encode(params.eta, (&rho, &big_k, &tr), &s1, &s2, &t0, sk_out);
 }
 
 /// Sign_internal (FIPS 204 Alg 7), generic over personality `P`.
@@ -281,7 +275,7 @@ where
             let slot = w1_packed
                 .get_mut(i * w1_chunk..(i + 1) * w1_chunk)
                 .ok_or(encoding::EncodeError::BufferTooSmall)?;
-            encoding::simple_bit_pack(&w1_row, params.w1_bits, slot)?;
+            encoding::simple_bit_pack(&w1_row, params.w1_bits, slot);
         }
         shake256(&[&*mu, w1_packed], c_tilde);
 
@@ -318,7 +312,7 @@ where
             let slot = sig_out
                 .get_mut(sig_z_off + i * z_chunk..sig_z_off + (i + 1) * z_chunk)
                 .ok_or(encoding::EncodeError::BufferTooSmall)?;
-            encoding::bit_pack(&row, z_pack_b, z_pack_bits, slot)?;
+            encoding::bit_pack(&row, z_pack_b, z_pack_bits, slot);
         }
 
         for i in 0..K {
@@ -547,9 +541,7 @@ where
         let Some(slot) = w1_packed.get_mut(i * w1_chunk..(i + 1) * w1_chunk) else {
             return false;
         };
-        if encoding::simple_bit_pack(&row, params.w1_bits, slot).is_err() {
-            return false;
-        }
+        encoding::simple_bit_pack(&row, params.w1_bits, slot);
     }
 
     let mut c_tilde_prime_buf = [0u8; MAX_CTILDE_BYTES];
@@ -564,6 +556,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zerocopy::FromZeros;
+
+    /// KeyGen into fresh layouts, returned as byte vectors for the
+    /// slice-based sign / verify entry points.
+    fn keygen_vecs<const K: usize, const L: usize, const S: usize, P>(
+        params: &Params<K, L>,
+        xi: &[u8; 32],
+    ) -> (Vec<u8>, Vec<u8>)
+    where
+        P: Personality + FieldExt<P>,
+    {
+        let mut pk = PublicKey::<K>::new_zeroed();
+        let mut sk = SecretKey::<K, L, S>::new_zeroed();
+        keygen_internal_impl::<K, L, S, P>(params, xi, &mut pk, &mut sk);
+        (pk.as_bytes().to_vec(), sk.as_bytes().to_vec())
+    }
     use crate::params::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
     use const_num_traits::{Ct, Nct};
 
@@ -578,11 +586,9 @@ mod tests {
         out
     }
 
-    fn roundtrip<const K: usize, const L: usize>(params: &Params<K, L>) {
+    fn roundtrip<const K: usize, const L: usize, const S: usize>(params: &Params<K, L>) {
         let xi = [0x42u8; 32];
-        let mut pk = vec![0u8; params.pk_bytes];
-        let mut sk = vec![0u8; params.sk_bytes];
-        keygen_internal_impl::<K, L, Nct>(params, &xi, &mut pk, &mut sk).unwrap();
+        let (pk, sk) = keygen_vecs::<K, L, S, Nct>(params, &xi);
         let mp = message_prime(b"", b"hello mldsa");
         let mut sig = vec![0u8; params.sig_bytes];
         sign_internal_impl_pieces::<K, L, Nct>(params, &sk, &[&mp], &[0xC3u8; 32], &mut sig)
@@ -604,25 +610,21 @@ mod tests {
 
     #[test]
     fn roundtrip_44() {
-        roundtrip(&ML_DSA_44);
+        roundtrip::<4, 4, 3>(&ML_DSA_44);
     }
     #[test]
     fn roundtrip_65() {
-        roundtrip(&ML_DSA_65);
+        roundtrip::<6, 5, 4>(&ML_DSA_65);
     }
     #[test]
     fn roundtrip_87() {
-        roundtrip(&ML_DSA_87);
+        roundtrip::<8, 7, 3>(&ML_DSA_87);
     }
 
     #[test]
     fn wrong_pk_rejected_44() {
-        let mut pk1 = vec![0u8; ML_DSA_44.pk_bytes];
-        let mut sk1 = vec![0u8; ML_DSA_44.sk_bytes];
-        let mut pk2 = vec![0u8; ML_DSA_44.pk_bytes];
-        let mut sk2 = vec![0u8; ML_DSA_44.sk_bytes];
-        keygen_internal_impl::<4, 4, Nct>(&ML_DSA_44, &[1u8; 32], &mut pk1, &mut sk1).unwrap();
-        keygen_internal_impl::<4, 4, Nct>(&ML_DSA_44, &[2u8; 32], &mut pk2, &mut sk2).unwrap();
+        let (pk1, sk1) = keygen_vecs::<4, 4, 3, Nct>(&ML_DSA_44, &[1u8; 32]);
+        let (pk2, _) = keygen_vecs::<4, 4, 3, Nct>(&ML_DSA_44, &[2u8; 32]);
         let mp = message_prime(b"", b"msg");
         let mut sig = vec![0u8; ML_DSA_44.sig_bytes];
         sign_internal_impl_pieces::<4, 4, Nct>(&ML_DSA_44, &sk1, &[&mp], &[0u8; 32], &mut sig)
@@ -643,10 +645,10 @@ mod tests {
 
     /// Each malformed-hint rule rejects a signature that verifies
     /// untampered. The hint is the last `omega + K` bytes of the signature.
-    fn malformed_hint_rejected<const K: usize, const L: usize>(params: &Params<K, L>) {
-        let mut pk = vec![0u8; params.pk_bytes];
-        let mut sk = vec![0u8; params.sk_bytes];
-        keygen_internal_impl::<K, L, Nct>(params, &[3u8; 32], &mut pk, &mut sk).unwrap();
+    fn malformed_hint_rejected<const K: usize, const L: usize, const S: usize>(
+        params: &Params<K, L>,
+    ) {
+        let (pk, sk) = keygen_vecs::<K, L, S, Nct>(params, &[3u8; 32]);
         let mp = message_prime(b"", b"msg");
         let mut sig = vec![0u8; params.sig_bytes];
         sign_internal_impl_pieces::<K, L, Nct>(params, &sk, &[&mp], &[0u8; 32], &mut sig).unwrap();
@@ -718,9 +720,7 @@ mod tests {
     /// Sign and verify reject more than `MAX_M_PRIME_PIECES` pieces of `M'`.
     #[test]
     fn too_many_m_prime_pieces_rejected() {
-        let mut pk = vec![0u8; ML_DSA_44.pk_bytes];
-        let mut sk = vec![0u8; ML_DSA_44.sk_bytes];
-        keygen_internal_impl::<4, 4, Nct>(&ML_DSA_44, &[1u8; 32], &mut pk, &mut sk).unwrap();
+        let (pk, sk) = keygen_vecs::<4, 4, 3, Nct>(&ML_DSA_44, &[1u8; 32]);
         let piece: &[u8] = b"m";
         let mut sig = vec![0u8; ML_DSA_44.sig_bytes];
         let pieces = [piece; MAX_M_PRIME_PIECES];
@@ -744,22 +744,20 @@ mod tests {
 
     #[test]
     fn malformed_hint_rejected_all_sets() {
-        malformed_hint_rejected(&ML_DSA_44);
-        malformed_hint_rejected(&ML_DSA_65);
-        malformed_hint_rejected(&ML_DSA_87);
+        malformed_hint_rejected::<4, 4, 3>(&ML_DSA_44);
+        malformed_hint_rejected::<6, 5, 4>(&ML_DSA_65);
+        malformed_hint_rejected::<8, 7, 3>(&ML_DSA_87);
     }
 
     /// Same inputs through `Nct` and `Ct` must produce byte-identical
     /// pk/sk/sig — load-bearing for routing Sign through `Ct` and
     /// Verify through `Nct` without diverging on output bytes.
-    fn cross_personality_equiv<const K: usize, const L: usize>(params: &Params<K, L>) {
+    fn cross_personality_equiv<const K: usize, const L: usize, const S: usize>(
+        params: &Params<K, L>,
+    ) {
         let xi = [0x77u8; 32];
-        let mut pk_nct = vec![0u8; params.pk_bytes];
-        let mut sk_nct = vec![0u8; params.sk_bytes];
-        let mut pk_ct = vec![0u8; params.pk_bytes];
-        let mut sk_ct = vec![0u8; params.sk_bytes];
-        keygen_internal_impl::<K, L, Nct>(params, &xi, &mut pk_nct, &mut sk_nct).unwrap();
-        keygen_internal_impl::<K, L, Ct>(params, &xi, &mut pk_ct, &mut sk_ct).unwrap();
+        let (pk_nct, sk_nct) = keygen_vecs::<K, L, S, Nct>(params, &xi);
+        let (pk_ct, sk_ct) = keygen_vecs::<K, L, S, Ct>(params, &xi);
         assert_eq!(pk_nct, pk_ct, "pk Nct/Ct mismatch");
         assert_eq!(sk_nct, sk_ct, "sk Nct/Ct mismatch");
 
@@ -788,14 +786,14 @@ mod tests {
 
     #[test]
     fn cross_personality_equiv_44() {
-        cross_personality_equiv(&ML_DSA_44);
+        cross_personality_equiv::<4, 4, 3>(&ML_DSA_44);
     }
     #[test]
     fn cross_personality_equiv_65() {
-        cross_personality_equiv(&ML_DSA_65);
+        cross_personality_equiv::<6, 5, 4>(&ML_DSA_65);
     }
     #[test]
     fn cross_personality_equiv_87() {
-        cross_personality_equiv(&ML_DSA_87);
+        cross_personality_equiv::<8, 7, 3>(&ML_DSA_87);
     }
 }

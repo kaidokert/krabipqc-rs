@@ -58,7 +58,7 @@ const COMMON: &[(&str, &str)] = &[
     ("Shake256Stream::new", r"8krabipqc7hashingNt\w*_14Shake256Stream3new$"),
     ("Shake256Stream::squeeze", r"8krabipqc7hashingNt\w*_14Shake256Stream7squeeze$"),
     ("encoding::unpack_bits", krabipqc!("5mlkem8encoding11unpack_bits")),
-    ("encoding::pack_bits", krabipqc!("5mlkem8encoding9pack_bits")),
+    ("poly::pack_bits", krabipqc!("4poly9pack_bits")),
     ("ntt::ntt<Ct>", krabipqc_ct!("5mlkem3ntt3ntt")),
     ("ntt::inv_ntt<Ct>", krabipqc_ct!("5mlkem3ntt7inv_ntt")),
     ("ntt::mul_ntt<Ct>", krabipqc_ct!("5mlkem3ntt7mul_ntt")),

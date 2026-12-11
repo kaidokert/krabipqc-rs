@@ -8,7 +8,7 @@
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::mlkem::encoding::PolyBytes;
+use crate::poly::PolyBytes;
 
 /// `ek = ByteEncode_12(t̂) || ρ`.
 #[derive(FromBytes, IntoBytes, Immutable, KnownLayout, Unaligned)]

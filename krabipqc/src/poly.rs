@@ -27,6 +27,42 @@ pub struct Poly<T> {
     pub coeffs: [T; N],
 }
 
+/// One polynomial packed at `D` bits per coefficient: 32 groups of eight
+/// coefficients, `D` bytes each.
+pub(crate) type PolyBytes<const D: usize> = [[u8; D]; 32];
+
+/// Packs 256 values of `d` bits each into `out`, least significant bit
+/// first. Each value must be below `2^d`. With `d` at most 20 (the ML-DSA
+/// `z` width), at most 27 bits are pending at once, so a `u32` holds them.
+/// `out` holds exactly the `32 * d` bytes the values emit; writing through
+/// its iterator keeps a mismatch from reaching a panic path.
+#[inline(always)]
+pub(crate) fn pack_values(values: impl Iterator<Item = u32>, d: u32, out: &mut [u8]) {
+    debug_assert!((1..=20).contains(&d));
+    debug_assert_eq!(out.len(), 32 * d as usize);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut bytes = out.iter_mut();
+    for v in values {
+        acc |= v << bits;
+        bits += d;
+        while bits >= 8 {
+            if let Some(b) = bytes.next() {
+                *b = acc as u8;
+            }
+            acc >>= 8;
+            bits -= 8;
+        }
+    }
+}
+
+/// [`pack_values`] over the coefficients of `p`. Out of line so ML-KEM's
+/// ByteEncode and ML-DSA's SimpleBitPack share one copy.
+#[inline(never)]
+pub(crate) fn pack_bits(p: &Poly<u32>, d: u32, out: &mut [u8]) {
+    pack_values(p.coeffs.iter().copied(), d, out);
+}
+
 impl<T: Copy + Default> Default for Poly<T> {
     fn default() -> Self {
         Self::zero()

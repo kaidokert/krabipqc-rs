@@ -36,7 +36,8 @@
 //! RNG-driven entry points ([`ml_dsa_44::keygen`],
 //! [`ml_dsa_44::sign_random`], [`ml_dsa_44::hash_sign_random`]) take
 //! a [`rand_core::TryCryptoRng`] so fallible embedded HW RNGs
-//! propagate their error type via [`SignError::Rng`].
+//! propagate their error type: directly from `keygen`, via
+//! [`SignError::Rng`] from the signing functions.
 //! Deterministic entry points use [`KeyGenSeed`] and [`SigningRandomness`]
 //! newtypes to prevent buffer transposition at the call site.
 
@@ -45,6 +46,7 @@ pub(crate) mod encoding;
 pub(crate) mod field_ext;
 pub(crate) mod hashing;
 pub(crate) mod internal;
+pub(crate) mod layout;
 mod ml_dsa;
 mod ml_kem;
 pub(crate) mod mlkem;
@@ -306,16 +308,13 @@ pub enum SignError<E> {
     Rng(E),
 }
 
-/// Error returned by the RNG-driven entry points on each per-set facade:
-/// [`ml_dsa_44::keygen`], [`ml_kem_512::encaps`], and their `-65` / `-87`
-/// / `-768` / `-1024` equivalents.
+/// Error returned by the RNG-driven [`ml_kem_512::encaps`] and its `-768` /
+/// `-1024` equivalents.
 ///
 /// * [`RandError::Rng`] — the RNG returned an error while sampling the
 ///   random input. `E` is the RNG's own error type.
-/// * [`RandError::Encode`] — from ML-KEM encaps, an `ek` that fails the
-///   FIPS 203 §7.2 modulus check. From ML-DSA, a structural buffer / codec
-///   mismatch: unreachable in practice once the per-set facade has pinned
-///   all buffer sizes via const generics; surfaced rather than panicked.
+/// * [`RandError::Encode`] — an `ek` that fails the FIPS 203 §7.2 modulus
+///   check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RandError<E> {
