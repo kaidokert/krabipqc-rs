@@ -72,7 +72,7 @@ fn sub_mont<P: FieldExt<P> + Personality>(a: u32, b: u32) -> u32 {
 }
 
 /// Bit-reverse the low 8 bits of `i`. Used by the [`ZETAS_MONT`]
-/// cross-check; the NTT bodies index the precomputed table directly.
+/// cross-check; the NTT bodies read the precomputed table.
 #[cfg(test)]
 #[inline]
 const fn bitrev8(mut i: u32) -> u32 {
@@ -83,7 +83,8 @@ const fn bitrev8(mut i: u32) -> u32 {
 }
 
 /// Canonical `ZETAS[i] = ZETA^bitrev8(i) mod Q`; the Mont-form
-/// [`ZETAS_MONT`] is what the hot path indexes.
+/// [`ZETAS_MONT`] is what the transforms read, one checked slice per
+/// layer via [`layer_zetas`].
 #[cfg(test)]
 #[rustfmt::skip]
 const ZETAS: [u32; 256] = [

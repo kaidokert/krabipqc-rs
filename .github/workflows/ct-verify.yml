@@ -121,9 +121,11 @@ jobs:
         working-directory: krabipqc/ct-verify
         run: cargo run --release -p ct-driver -- --target ${{ matrix.target }}
 
-  # Linker-DCE panic-free audit: cross-build the ML-KEM decaps and ML-DSA
-  # keygen/sign paths as a staticlib and assert llvm-nm finds no
-  # core::panicking machinery. `lowmem` swaps in a different sign path.
+  # Linker-DCE panic-free audit: cross-build the ML-KEM keygen/encaps/decaps
+  # and ML-DSA keygen/sign paths as a staticlib and assert llvm-nm finds no
+  # core::panicking machinery. Hashing is stubbed: the sha3/shake/keccak
+  # crates keep panic sites at "z", so this covers krabipqc's own code.
+  # `lowmem` swaps in a different sign path.
   panic-audit:
     name: panic-audit (${{ matrix.target }}, opt ${{ matrix.opt }}${{ matrix.lowmem && ', lowmem' || '' }})
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.88"
 publish = false
-description = "Linker-DCE audit: confirm the krabipqc ML-KEM decaps and ML-DSA keygen and sign paths synthesize no panic symbols."
+description = "Linker-DCE audit: confirm krabipqc's own ML-KEM keygen/encaps/decaps and ML-DSA keygen/sign code synthesizes no panic symbols, with SHA3/SHAKE stubbed out (--cfg krabipqc_stub_hashing)."
 
 [lib]
 # staticlib so a cross-target build produces a `.a` that llvm-nm can

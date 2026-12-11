@@ -51,7 +51,8 @@ const fn bitrev7(mut i: u32) -> u32 {
 }
 
 /// Canonical `ZETAS[i] = ZETA^BitRev_7(i) mod Q`; the Mont-form
-/// [`ZETAS_MONT`] is what the hot path indexes.
+/// [`ZETAS_MONT`] is what the transforms read, one checked slice per
+/// layer via [`layer_zetas`].
 #[cfg(test)]
 #[rustfmt::skip]
 const ZETAS: [u32; 128] = [
@@ -95,7 +96,7 @@ const ZETAS_MONT: [u32; 128] = [
 ];
 
 /// Canonical `GAMMAS[i] = ZETA^(2·BitRev_7(i)+1) mod Q`; the
-/// Mont-form [`GAMMAS_MONT`] is what the base-case multiply indexes.
+/// Mont-form [`GAMMAS_MONT`] is what the base-case multiply iterates.
 #[cfg(test)]
 #[rustfmt::skip]
 const GAMMAS: [u32; 128] = [
