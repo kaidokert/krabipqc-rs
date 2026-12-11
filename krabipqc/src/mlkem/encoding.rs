@@ -22,31 +22,6 @@ const Q_VAL: u32 = Q;
 /// coefficients, `D` bytes each.
 pub(crate) type PolyBytes<const D: usize> = [[u8; D]; 32];
 
-/// The first `LEN` whole [`PolyBytes<D>`] of `bytes`, or `None` if it is
-/// shorter than that.
-pub(crate) fn poly_rows<const D: usize, const LEN: usize>(
-    bytes: &[u8],
-) -> Option<&[PolyBytes<D>; LEN]> {
-    bytes
-        .as_chunks::<D>()
-        .0
-        .as_chunks::<32>()
-        .0
-        .first_chunk::<LEN>()
-}
-
-/// Mutable [`poly_rows`].
-pub(crate) fn poly_rows_mut<const D: usize, const LEN: usize>(
-    bytes: &mut [u8],
-) -> Option<&mut [PolyBytes<D>; LEN]> {
-    bytes
-        .as_chunks_mut::<D>()
-        .0
-        .as_chunks_mut::<32>()
-        .0
-        .first_chunk_mut::<LEN>()
-}
-
 /// Compress_d (Alg 4): map x ∈ Z_q to a d-bit integer via
 /// `round((2^d / q) * x)`. u32 so the const-divisor lowers to
 /// UMULL+shift on no-UDIV cores (cortex-m3). `d` must be in 1..=11.
@@ -159,14 +134,16 @@ fn unpack_bits(bytes: &[u8], d: u32) -> Poly<u32> {
 }
 
 /// FIPS 203 §7.2 encapsulation-key modulus check. For each of the `K`
-/// 384-byte chunks of `ek_pke`, decode the 12-bit packed coefficients
-/// and reject if any value is ≥ q (i.e. the encoding is non-canonical).
+/// encoded rows of t̂, decode the 12-bit packed coefficients and reject
+/// if any value is ≥ q (i.e. the encoding is non-canonical).
 ///
-/// Equivalent to `ByteEncode_12(ByteDecode_12(ek_pke)) == ek_pke`,
-/// since our `byte_decode` does not reduce mod q.
-pub(crate) fn ek_modulus_check<const K: usize>(ek_pke: &[u8]) -> Result<(), EncodeError> {
-    let rows = poly_rows::<12, K>(ek_pke).ok_or(EncodeError::BufferTooSmall)?;
-    for row in rows {
+/// Equivalent to `ByteEncode_12(ByteDecode_12(t̂)) == t̂`, since our
+/// `byte_decode` does not reduce mod q. `ek` is public, so the early
+/// return leaks nothing.
+pub(crate) fn ek_modulus_check<const K: usize>(
+    t_hat: &[PolyBytes<12>; K],
+) -> Result<(), EncodeError> {
+    for row in t_hat {
         let p = byte_decode(row);
         for &c in &p.coeffs {
             if c >= Q {
@@ -352,20 +329,14 @@ mod tests {
     }
 
     #[test]
-    fn poly_rows_needs_every_row() {
-        let buf = vec![0u8; 32 * 12 * 2 - 1];
-        assert!(poly_rows::<12, 2>(&buf).is_none());
-        assert!(poly_rows::<12, 1>(&buf).is_some());
-        let buf = vec![0u8; 32 * 12 * 2 + 5];
-        assert!(poly_rows::<12, 2>(&buf).is_some());
-    }
-
-    #[test]
-    fn ek_modulus_check_short_errors() {
-        let buf = vec![0u8; 384 * 2 - 1];
-        assert_eq!(
-            ek_modulus_check::<2>(&buf),
-            Err(EncodeError::BufferTooSmall)
-        );
+    fn ek_modulus_check_rejects_q() {
+        let mut t_hat = [[[0u8; 12]; 32]; 2];
+        assert_eq!(ek_modulus_check(&t_hat), Ok(()));
+        // First coefficient of row 1 set to q = 3329 = 0xD01.
+        t_hat[1][0][0] = 0x01;
+        t_hat[1][0][1] = 0x0D;
+        assert_eq!(ek_modulus_check(&t_hat), Err(EncodeError::NotCanonical));
+        t_hat[1][0][0] = 0x00;
+        assert_eq!(ek_modulus_check(&t_hat), Ok(()));
     }
 }

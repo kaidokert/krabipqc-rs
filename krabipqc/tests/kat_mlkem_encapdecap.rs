@@ -92,7 +92,7 @@ fn acvp_ml_kem_512_decaps_tc76() {
     dk.copy_from_slice(&dk_v);
     let mut ct = [0u8; ml_kem_512::CT_BYTES];
     ct.copy_from_slice(&ct_v);
-    let ss = ml_kem_512::decaps(&dk, &ct).unwrap();
+    let ss = ml_kem_512::decaps(&dk, &ct);
     compare("k", &ss, &k_exp);
 }
 #[test]
@@ -102,7 +102,7 @@ fn acvp_ml_kem_768_decaps_tc86() {
     dk.copy_from_slice(&dk_v);
     let mut ct = [0u8; ml_kem_768::CT_BYTES];
     ct.copy_from_slice(&ct_v);
-    let ss = ml_kem_768::decaps(&dk, &ct).unwrap();
+    let ss = ml_kem_768::decaps(&dk, &ct);
     compare("k", &ss, &k_exp);
 }
 #[test]
@@ -112,6 +112,6 @@ fn acvp_ml_kem_1024_decaps_tc96() {
     dk.copy_from_slice(&dk_v);
     let mut ct = [0u8; ml_kem_1024::CT_BYTES];
     ct.copy_from_slice(&ct_v);
-    let ss = ml_kem_1024::decaps(&dk, &ct).unwrap();
+    let ss = ml_kem_1024::decaps(&dk, &ct);
     compare("k", &ss, &k_exp);
 }

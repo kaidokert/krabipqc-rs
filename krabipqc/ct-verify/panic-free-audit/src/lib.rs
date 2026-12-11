@@ -35,9 +35,8 @@ pub unsafe extern "C" fn audit__mlkem_decaps__512(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    if let Ok(ss) = ml_kem_512::decaps(&dk, &ct) {
-        unsafe { *out_ptr = black_box(ss) }
-    }
+    let ss = ml_kem_512::decaps(&dk, &ct);
+    unsafe { *out_ptr = black_box(ss) }
 }
 
 /// Audit: ML-KEM-768 Decaps.
@@ -52,9 +51,8 @@ pub unsafe extern "C" fn audit__mlkem_decaps__768(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    if let Ok(ss) = ml_kem_768::decaps(&dk, &ct) {
-        unsafe { *out_ptr = black_box(ss) }
-    }
+    let ss = ml_kem_768::decaps(&dk, &ct);
+    unsafe { *out_ptr = black_box(ss) }
 }
 
 /// Audit: ML-KEM-1024 Decaps.
@@ -69,7 +67,6 @@ pub unsafe extern "C" fn audit__mlkem_decaps__1024(
 ) {
     let dk = black_box(unsafe { *dk_ptr });
     let ct = black_box(unsafe { *ct_ptr });
-    if let Ok(ss) = ml_kem_1024::decaps(&dk, &ct) {
-        unsafe { *out_ptr = black_box(ss) }
-    }
+    let ss = ml_kem_1024::decaps(&dk, &ct);
+    unsafe { *out_ptr = black_box(ss) }
 }
