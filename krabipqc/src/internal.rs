@@ -207,10 +207,14 @@ where
     let mut kappa: u16 = 0;
     let mut w1_buf = [0u8; MAX_W1_PACKED_BYTES];
     let w1_len = K * 32 * params.w1_bits;
-    let w1_packed = &mut w1_buf[..w1_len];
+    let w1_packed = w1_buf
+        .get_mut(..w1_len)
+        .ok_or(encoding::EncodeError::BufferTooSmall)?;
 
     let mut c_tilde_buf = [0u8; MAX_CTILDE_BYTES];
-    let c_tilde = &mut c_tilde_buf[..params.ctilde_bytes];
+    let c_tilde = c_tilde_buf
+        .get_mut(..params.ctilde_bytes)
+        .ok_or(encoding::EncodeError::BufferTooSmall)?;
 
     // sig_out layout:
     //   [0 .. ctilde_bytes)                       c_tilde (written on accept)

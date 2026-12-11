@@ -13,7 +13,8 @@ use modmath::basic;
 use crate::field_ext::FieldExt;
 #[cfg(test)]
 use crate::mlkem::params::ZETA;
-use crate::mlkem::params::{N, Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::mlkem::params::{Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::ntt::{butterfly_layer, layer_zetas};
 use crate::poly::Poly;
 
 #[inline]
@@ -50,7 +51,8 @@ const fn bitrev7(mut i: u32) -> u32 {
 }
 
 /// Canonical `ZETAS[i] = ZETA^BitRev_7(i) mod Q`; the Mont-form
-/// [`ZETAS_MONT`] is what the hot path indexes.
+/// [`ZETAS_MONT`] is what the transforms read, one checked slice per
+/// layer via [`layer_zetas`].
 #[cfg(test)]
 #[rustfmt::skip]
 const ZETAS: [u32; 128] = [
@@ -94,7 +96,7 @@ const ZETAS_MONT: [u32; 128] = [
 ];
 
 /// Canonical `GAMMAS[i] = ZETA^(2·BitRev_7(i)+1) mod Q`; the
-/// Mont-form [`GAMMAS_MONT`] is what the base-case multiply indexes.
+/// Mont-form [`GAMMAS_MONT`] is what the base-case multiply iterates.
 #[cfg(test)]
 #[rustfmt::skip]
 const GAMMAS: [u32; 128] = [
@@ -168,55 +170,33 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     for c in p.coeffs.iter_mut() {
         *c = reduce::<P>(*c);
     }
-    let mut zeta_idx: usize = 1;
-    let mut len: usize = 128;
-    while len >= 2 {
-        let mut start = 0;
-        while start < N {
-            if let (Some(&zeta), Some(seg)) = (
-                ZETAS_MONT.get(zeta_idx),
-                p.coeffs.get_mut(start..start + 2 * len),
-            ) {
-                zeta_idx += 1;
-                // split_at_mut(len) is panic-free: seg.len() == 2*len >= len always.
-                let (lo, hi) = seg.split_at_mut(len);
-                for (a_ref, b_ref) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let a = *a_ref;
-                    let b = *b_ref;
-                    let t = mul_mont_p::<P>(zeta, b);
-                    *b_ref = sub_mont::<P>(a, t);
-                    *a_ref = add_mont::<P>(a, t);
-                }
-            }
-            start += 2 * len;
-        }
-        len /= 2;
+    // Layer `layer` has 2^layer blocks of 2·len coefficients and uses
+    // zetas[blocks..2·blocks] in order. Deriving both from one counter lets
+    // the compiler see the slice is in range and len is nonzero.
+    for layer in 0..7 {
+        let len: usize = 128 >> layer;
+        let blocks: usize = 1 << layer;
+        let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().copied();
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let t = mul_mont_p::<P>(zeta, *b);
+            *b = sub_mont::<P>(*a, t);
+            *a = add_mont::<P>(*a, t);
+        });
     }
 }
 
 /// Inverse NTT (FIPS 203 Algorithm 10).
 pub fn inv_ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
-    let mut zeta_idx: usize = 127;
-    let mut len: usize = 2;
-    while len <= 128 {
-        let mut start = 0;
-        while start < N {
-            if let (Some(&zeta), Some(seg)) = (
-                ZETAS_MONT.get(zeta_idx),
-                p.coeffs.get_mut(start..start + 2 * len),
-            ) {
-                zeta_idx = zeta_idx.wrapping_sub(1);
-                let (lo, hi) = seg.split_at_mut(len);
-                for (a_ref, b_ref) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let a = *a_ref;
-                    let b = *b_ref;
-                    *a_ref = add_mont::<P>(a, b);
-                    *b_ref = mul_mont_p::<P>(zeta, sub_mont::<P>(b, a));
-                }
-            }
-            start += 2 * len;
-        }
-        len *= 2;
+    // The forward layers in reverse, each walking its zetas backwards.
+    for layer in 0..7 {
+        let len: usize = 2 << layer;
+        let blocks: usize = 64 >> layer;
+        let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().rev().copied();
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let (x, y) = (*a, *b);
+            *a = add_mont::<P>(x, y);
+            *b = mul_mont_p::<P>(zeta, sub_mont::<P>(y, x));
+        });
     }
     for c in p.coeffs.iter_mut() {
         *c = mul_mont_p::<P>(N_INV_128, *c);
@@ -316,6 +296,7 @@ pub fn mul_ntt_acc<const K: usize, P: Personality + FieldExt<P>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mlkem::params::N;
     use const_num_traits::{Ct, Nct};
 
     #[test]
