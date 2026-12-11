@@ -248,27 +248,28 @@ pub unsafe extern "C" fn audit__mldsa_sign__44(
     }
 }
 
-/// Audit: ML-DSA-44 HashML-DSA Sign over a SHA-512 digest, with a runtime
-/// context length.
+/// Audit: ML-DSA-44 HashML-DSA Sign through `PreHash::new`, with runtime
+/// digest and context lengths.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_hash_sign__44(
     sk_ptr: *const [u8; ml_dsa_44::SK_BYTES],
-    digest_ptr: *const [u8; 64],
+    digest_ptr: *const u8,
+    digest_len: usize,
     ctx_ptr: *const u8,
     ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_44::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
     let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_44::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
-    {
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    if let Ok(sig) = ml_dsa_44::hash_sign(sk, ph, ctx, &SigningRandomness(rnd)) {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }
@@ -317,27 +318,28 @@ pub unsafe extern "C" fn audit__mldsa_sign__65(
     }
 }
 
-/// Audit: ML-DSA-65 HashML-DSA Sign over a SHA-512 digest, with a runtime
-/// context length.
+/// Audit: ML-DSA-65 HashML-DSA Sign through `PreHash::new`, with runtime
+/// digest and context lengths.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_hash_sign__65(
     sk_ptr: *const [u8; ml_dsa_65::SK_BYTES],
-    digest_ptr: *const [u8; 64],
+    digest_ptr: *const u8,
+    digest_len: usize,
     ctx_ptr: *const u8,
     ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_65::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
     let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_65::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
-    {
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    if let Ok(sig) = ml_dsa_65::hash_sign(sk, ph, ctx, &SigningRandomness(rnd)) {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }
@@ -386,27 +388,28 @@ pub unsafe extern "C" fn audit__mldsa_sign__87(
     }
 }
 
-/// Audit: ML-DSA-87 HashML-DSA Sign over a SHA-512 digest, with a runtime
-/// context length.
+/// Audit: ML-DSA-87 HashML-DSA Sign through `PreHash::new`, with runtime
+/// digest and context lengths.
 ///
 /// # Safety
-/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
+/// `sk_ptr` (`SK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `rnd_ptr` (32 B) and `sig_ptr` (`SIG_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_hash_sign__87(
     sk_ptr: *const [u8; ml_dsa_87::SK_BYTES],
-    digest_ptr: *const [u8; 64],
+    digest_ptr: *const u8,
+    digest_len: usize,
     ctx_ptr: *const u8,
     ctx_len: usize,
     rnd_ptr: *const [u8; 32],
     sig_ptr: *mut [u8; ml_dsa_87::SIG_BYTES],
 ) {
     let sk = black_box(unsafe { &*sk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
     let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let rnd = black_box(unsafe { *rnd_ptr });
-    if let Ok(sig) = ml_dsa_87::hash_sign(sk, PreHash::sha512(digest), ctx, &SigningRandomness(rnd))
-    {
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    if let Ok(sig) = ml_dsa_87::hash_sign(sk, ph, ctx, &SigningRandomness(rnd)) {
         unsafe { *sig_ptr = black_box(sig) }
     }
 }

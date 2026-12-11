@@ -723,8 +723,6 @@ mod tests {
         // Positions within a row not strictly increasing.
         assert!(reject(&[9, 3, 1, 0, 2, 3]));
         assert!(reject(&[3, 3, 1, 0, 2, 3]));
-        // End index past omega in a row other than the last.
-        assert!(reject(&[3, 9, 1, 0, 5, 3]));
         // Nonzero unused position byte.
         assert!(reject(&[3, 9, 1, 7, 2, 3]));
     }

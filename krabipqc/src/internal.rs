@@ -695,6 +695,54 @@ mod tests {
     }
 
     #[test]
+    fn absorb_mu_piece_limit() {
+        let tr = [7u8; 64];
+        let piece: &[u8] = b"ab";
+        // Zero pieces absorb tr alone.
+        let mut mu = [0u8; 64];
+        assert!(absorb_mu(&tr, &[], &mut mu));
+        let mut expect = [0u8; 64];
+        shake256(&[&tr], &mut expect);
+        assert_eq!(mu, expect);
+        // The pieces absorb as one concatenated M'.
+        let pieces = [piece; MAX_M_PRIME_PIECES];
+        assert!(absorb_mu(&tr, &pieces, &mut mu));
+        shake256(&[&tr, &piece.repeat(MAX_M_PRIME_PIECES)], &mut expect);
+        assert_eq!(mu, expect);
+        // One piece too many is rejected and leaves mu untouched.
+        let mut mu = [0x5au8; 64];
+        assert!(!absorb_mu(&tr, &[piece; MAX_M_PRIME_PIECES + 1], &mut mu));
+        assert_eq!(mu, [0x5au8; 64]);
+    }
+
+    /// Sign and verify reject more than `MAX_M_PRIME_PIECES` pieces of `M'`.
+    #[test]
+    fn too_many_m_prime_pieces_rejected() {
+        let mut pk = vec![0u8; ML_DSA_44.pk_bytes];
+        let mut sk = vec![0u8; ML_DSA_44.sk_bytes];
+        keygen_internal_impl::<4, 4, Nct>(&ML_DSA_44, &[1u8; 32], &mut pk, &mut sk).unwrap();
+        let piece: &[u8] = b"m";
+        let mut sig = vec![0u8; ML_DSA_44.sig_bytes];
+        let pieces = [piece; MAX_M_PRIME_PIECES];
+        sign_internal_impl_pieces::<4, 4, Nct>(&ML_DSA_44, &sk, &pieces, &[0u8; 32], &mut sig)
+            .unwrap();
+        assert!(verify_internal_impl_pieces::<4, 4, Nct>(
+            &ML_DSA_44, &pk, &pieces, &sig
+        ));
+
+        let too_many = [piece; MAX_M_PRIME_PIECES + 1];
+        assert_eq!(
+            sign_internal_impl_pieces::<4, 4, Nct>(
+                &ML_DSA_44, &sk, &too_many, &[0u8; 32], &mut sig
+            ),
+            Err(encoding::EncodeError::BufferTooSmall)
+        );
+        assert!(!verify_internal_impl_pieces::<4, 4, Nct>(
+            &ML_DSA_44, &pk, &too_many, &sig
+        ));
+    }
+
+    #[test]
     fn malformed_hint_rejected_all_sets() {
         malformed_hint_rejected(&ML_DSA_44);
         malformed_hint_rejected(&ML_DSA_65);
