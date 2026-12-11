@@ -1,5 +1,5 @@
 //! Linker-DCE audit for the krabipqc ML-KEM keygen, encaps and decaps and
-//! ML-DSA keygen, sign and HashML-DSA sign paths.
+//! ML-DSA keygen, sign, verify and HashML-DSA sign and verify paths.
 //!
 //! Each `#[no_mangle] pub extern "C"` symbol exercises one operation the
 //! way a deployed consumer would: a `Result` is handled with `if let Ok`
@@ -406,4 +406,139 @@ pub unsafe extern "C" fn audit__mldsa_hash_sign__87(
     {
         unsafe { *sig_ptr = black_box(sig) }
     }
+}
+
+/// Audit: ML-DSA-44 Verify, with runtime message and context lengths.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_verify__44(
+    pk_ptr: *const [u8; ml_dsa_44::PK_BYTES],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_44::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_44::verify(pk, m, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-44 HashML-DSA Verify over a SHA-512 digest.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_verify__44(
+    pk_ptr: *const [u8; ml_dsa_44::PK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_44::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_44::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-65 Verify, with runtime message and context lengths.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_verify__65(
+    pk_ptr: *const [u8; ml_dsa_65::PK_BYTES],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_65::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_65::verify(pk, m, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-65 HashML-DSA Verify over a SHA-512 digest.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_verify__65(
+    pk_ptr: *const [u8; ml_dsa_65::PK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_65::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_65::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-87 Verify, with runtime message and context lengths.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `m_ptr` (`m_len` B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_verify__87(
+    pk_ptr: *const [u8; ml_dsa_87::PK_BYTES],
+    m_ptr: *const u8,
+    m_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_87::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_87::verify(pk, m, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-87 HashML-DSA Verify over a SHA-512 digest.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
+/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_verify__87(
+    pk_ptr: *const [u8; ml_dsa_87::PK_BYTES],
+    digest_ptr: *const [u8; 64],
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_87::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let digest = black_box(unsafe { &*digest_ptr });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ok = ml_dsa_87::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
 }

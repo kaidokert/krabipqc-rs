@@ -434,19 +434,15 @@ where
         return false;
     }
 
-    let mut rho = [0u8; 32];
-    rho.copy_from_slice(&pk[..32]);
-
-    let mut c_tilde_buf = [0u8; MAX_CTILDE_BYTES];
-    let c_tilde = &mut c_tilde_buf[..params.ctilde_bytes];
-    c_tilde.copy_from_slice(&sig[..params.ctilde_bytes]);
-
-    // Validate once so the later `h_bit` / `h_weight` reads can skip
-    // bounds checks.
-    let hint = encoding::sig_hint_slice::<K, L>(params, sig);
-    if !encoding::validate_hint_bytes::<K>(hint, params.omega) {
+    let Some(rho) = pk.first_chunk::<32>() else {
         return false;
-    }
+    };
+    let Some(c_tilde) = sig.get(..params.ctilde_bytes) else {
+        return false;
+    };
+    let Some(hint) = encoding::sig_hint::<K, L>(params, sig) else {
+        return false;
+    };
 
     // `z` is decoded whole because every result row references all L
     // rows in the matrix-vector product below; streaming would
@@ -465,10 +461,6 @@ where
                 return false;
             }
         }
-    }
-
-    if encoding::h_weight::<K>(hint, params.omega) as usize > params.omega {
-        return false;
     }
 
     let mut tr = [0u8; 64];
@@ -492,13 +484,15 @@ where
 
     let mut w1_buf = [0u8; MAX_W1_PACKED_BYTES];
     let w1_len = K * 32 * params.w1_bits;
-    let w1_packed = &mut w1_buf[..w1_len];
+    let Some(w1_packed) = w1_buf.get_mut(..w1_len) else {
+        return false;
+    };
     let w1_chunk = 32 * params.w1_bits;
 
-    for i in 0..K {
+    for (i, hint_row) in hint.rows().iter().enumerate() {
         let mut row = Poly::<u32>::zero();
         for j in 0..L {
-            let a_ij = rej_ntt_poly(&rho, j as u8, i as u8);
+            let a_ij = rej_ntt_poly(rho, j as u8, i as u8);
             let p = ntt::mul_ntt::<P>(&a_ij, &z.v[j]);
             row = row.add(&p, Q);
         }
@@ -517,10 +511,10 @@ where
 
         ntt::inv_ntt::<P>(&mut row);
 
-        // Walk the row's hint positions once; positions are strictly
-        // increasing per validate_hint_bytes, so a peeking pointer
-        // tracks h(k) without rescanning the slice for each k.
-        let mut hint_iter = encoding::h_row_positions::<K>(hint, params.omega, i).peekable();
+        // Walk the row's hint positions once; they are strictly
+        // increasing, so a peeking pointer tracks h(k) without rescanning
+        // the row for each k.
+        let mut hint_iter = hint_row.iter().map(|&pos| usize::from(pos)).peekable();
         for k in 0..N {
             let h = match hint_iter.peek() {
                 Some(&pos) if pos == k => {
@@ -544,7 +538,9 @@ where
     }
 
     let mut c_tilde_prime_buf = [0u8; MAX_CTILDE_BYTES];
-    let c_tilde_prime = &mut c_tilde_prime_buf[..params.ctilde_bytes];
+    let Some(c_tilde_prime) = c_tilde_prime_buf.get_mut(..params.ctilde_bytes) else {
+        return false;
+    };
     shake256(&[&mu, w1_packed], c_tilde_prime);
 
     c_tilde == c_tilde_prime
@@ -628,6 +624,64 @@ mod tests {
             &[&mp],
             &sig
         ));
+    }
+
+    /// Each malformed-hint rule rejects a signature that verifies
+    /// untampered. The hint is the last `omega + K` bytes of the signature.
+    fn malformed_hint_rejected<const K: usize, const L: usize>(params: &Params<K, L>) {
+        let mut pk = vec![0u8; params.pk_bytes];
+        let mut sk = vec![0u8; params.sk_bytes];
+        keygen_internal_impl::<K, L, Nct>(params, &[3u8; 32], &mut pk, &mut sk).unwrap();
+        let mp = message_prime(b"", b"msg");
+        let mut sig = vec![0u8; params.sig_bytes];
+        sign_internal_impl_pieces::<K, L, Nct>(params, &sk, &[&mp], &[0u8; 32], &mut sig).unwrap();
+        let verify =
+            |sig: &[u8]| verify_internal_impl_pieces::<K, L, Nct>(params, &pk, &[&mp], sig);
+        assert!(verify(&sig));
+
+        let hint_off = params.sig_bytes - params.omega - K;
+        let ends = hint_off + params.omega;
+        let weight = usize::from(sig[ends + K - 1]);
+        assert!(
+            weight >= 2 && weight < params.omega,
+            "seed gives a usable hint"
+        );
+        let tampered = |f: &dyn Fn(&mut [u8])| {
+            let mut t = sig.clone();
+            f(&mut t);
+            t
+        };
+        // Last end index past omega.
+        assert!(!verify(&tampered(
+            &|t| t[ends + K - 1] = params.omega as u8 + 1
+        )));
+        // An end index below the one before it.
+        assert!(!verify(&tampered(&|t| {
+            t[ends] = t[ends + K - 1];
+            t[ends + 1] = 0;
+        })));
+        // Nonzero unused position byte.
+        assert!(!verify(&tampered(&|t| t[hint_off + params.omega - 1] = 1)));
+        // Two positions swapped within the first row that has two.
+        let mut start = 0;
+        let row = (0..K).map(|i| usize::from(sig[ends + i])).find_map(|end| {
+            let r = (start, end);
+            start = end;
+            (end - r.0 >= 2).then_some(r.0)
+        });
+        let first = row.expect("seed gives a row with two positions");
+        assert!(!verify(&tampered(
+            &|t| t.swap(hint_off + first, hint_off + first + 1)
+        )));
+        // Truncated signature.
+        assert!(!verify(&sig[..sig.len() - 1]));
+    }
+
+    #[test]
+    fn malformed_hint_rejected_all_sets() {
+        malformed_hint_rejected(&ML_DSA_44);
+        malformed_hint_rejected(&ML_DSA_65);
+        malformed_hint_rejected(&ML_DSA_87);
     }
 
     /// Same inputs through `Nct` and `Ct` must produce byte-identical

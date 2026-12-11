@@ -5,14 +5,12 @@
 //! * Bit packers / unpackers: [`simple_bit_pack`] / [`simple_bit_unpack`]
 //!   for unsigned ranges, [`bit_pack`] / [`bit_unpack`] for centered
 //!   ranges via [`crate::sampling::bit_unpack_signed`].
-//! * Public/secret-key codecs: [`pk_encode`], [`sk_encode`] /
-//!   [`sk_decode`]. Sign streams z + hint directly into the sig
-//!   buffer rather than going through a `sig_encode` round-trip.
+//! * Public/secret-key codecs: [`pk_encode`], [`sk_encode`]. Sign streams
+//!   z + hint directly into the sig buffer rather than going through a
+//!   `sig_encode` round-trip.
 //! * Verify-side streaming accessors: [`pk_t1_row`], [`sig_z_row`],
-//!   [`sig_hint_slice`], [`h_row_positions`], [`h_weight`],
-//!   [`validate_hint_bytes`]. Let verify read one polynomial or one
-//!   hint coefficient at a time without materializing a full
-//!   `PolyVec<K>` scratch.
+//!   [`sig_hint`]. Let verify read one polynomial or one hint row at a
+//!   time without materializing a full `PolyVec<K>` scratch.
 
 use crate::params::{D, N, Params, Q, to_signed};
 use crate::poly::Poly;
@@ -304,67 +302,59 @@ impl<'a> SkSecretReader<'a> {
     }
 }
 
-/// Subslice of `sig` covering the encoded hint, suitable for
-/// [`h_row_positions`] / [`h_weight`] / [`validate_hint_bytes`].
-pub fn sig_hint_slice<'a, const K: usize, const L: usize>(
+/// A signature's hint, accepted by FIPS 204 `HintBitUnpack` (Alg 21) and
+/// split into the set positions of each of its `K` rows. Verify walks
+/// these rows directly, so after [`HintRows::parse`] no count read from
+/// the signature is used to slice anything.
+pub(crate) struct HintRows<'a, const K: usize>([&'a [u8]; K]);
+
+impl<'a, const K: usize> HintRows<'a, K> {
+    /// `hint` is the `omega + K`-byte hint encoding: `omega` position bytes,
+    /// then each row's cumulative end index. `None` for any encoding
+    /// `HintBitUnpack` rejects: a decreasing or over-`omega` end index,
+    /// positions within a row that are not strictly increasing, or a
+    /// nonzero unused position byte.
+    pub(crate) fn parse(hint: &'a [u8], omega: usize) -> Option<Self> {
+        let (positions, ends) = hint.split_at_checked(omega)?;
+        if ends.len() != K {
+            return None;
+        }
+        let mut rows: [&[u8]; K] = [&[]; K];
+        let mut rest = positions;
+        let mut start = 0usize;
+        for (row, &end) in rows.iter_mut().zip(ends) {
+            // Splitting off `end - start` bytes rejects an end past `omega`.
+            let (r, tail) = rest.split_at_checked(usize::from(end).checked_sub(start)?)?;
+            let mut prev: Option<u8> = None;
+            for &pos in r {
+                if prev.is_some_and(|p| pos <= p) {
+                    return None;
+                }
+                prev = Some(pos);
+            }
+            *row = r;
+            rest = tail;
+            start = usize::from(end);
+        }
+        rest.iter().all(|&b| b == 0).then_some(Self(rows))
+    }
+
+    /// The strictly increasing set positions of each row. A `u8` position
+    /// is always below `N` = 256.
+    pub(crate) fn rows(&self) -> &[&'a [u8]; K] {
+        &self.0
+    }
+}
+
+/// The hint of `sig`, parsed with [`HintRows::parse`]. `None` when `sig`
+/// is too short or the hint is malformed.
+pub(crate) fn sig_hint<'a, const K: usize, const L: usize>(
     params: &Params<K, L>,
     sig: &'a [u8],
-) -> &'a [u8] {
+) -> Option<HintRows<'a, K>> {
     let z_chunk = 32 * (1 + params.gamma1_bits);
     let off = params.ctilde_bytes + L * z_chunk;
-    &sig[off..off + params.omega + K]
-}
-
-/// Iterator over the set positions of the `i`-th hint polynomial.
-/// Positions are strictly increasing (guaranteed by the prior
-/// [`validate_hint_bytes`] check), so a single pass through the verify
-/// loop can apply hints in `O(omega_row)` instead of `O(omega · N)`.
-pub fn h_row_positions<const K: usize>(
-    hint: &[u8],
-    omega: usize,
-    i: usize,
-) -> impl Iterator<Item = usize> + '_ {
-    let start = if i == 0 {
-        0
-    } else {
-        hint[omega + i - 1] as usize
-    };
-    let end = hint[omega + i] as usize;
-    hint[start..end].iter().map(|&pos| pos as usize)
-}
-
-/// Total hint weight, read from the cumulative-count tail of the
-/// encoded form.
-pub fn h_weight<const K: usize>(hint: &[u8], omega: usize) -> u32 {
-    hint[omega + K - 1] as u32
-}
-
-/// FIPS 204 `HintBitUnpack` validity check, without decoding. Returns
-/// `false` on any malformed input; subsequent [`h_row_positions`] /
-/// [`h_weight`] calls rely on this having passed.
-pub fn validate_hint_bytes<const K: usize>(hint: &[u8], omega: usize) -> bool {
-    if hint.len() != omega + K {
-        return false;
-    }
-    let mut idx = 0usize;
-    for i in 0..K {
-        let end = hint[omega + i] as usize;
-        if end < idx || end > omega {
-            return false;
-        }
-        let mut prev: Option<u8> = None;
-        for &pos in &hint[idx..end] {
-            if pos as usize >= N {
-                return false;
-            }
-            if matches!(prev, Some(p) if pos <= p) {
-                return false;
-            }
-            prev = Some(pos);
-        }
-        idx = end;
-    }
-    hint[idx..omega].iter().all(|&b| b == 0)
+    HintRows::parse(sig.get(off..)?, params.omega)
 }
 
 /// Round-trip test helper; the sign path decodes rows individually.
@@ -687,5 +677,44 @@ mod tests {
         assert!(reader.s2_row(4).is_err());
         assert!(reader.t0_row(3).is_ok());
         assert!(reader.t0_row(4).is_err());
+    }
+
+    /// omega = 4, K = 2: row 0 = {3, 9}, row 1 = {1}, one unused byte.
+    const HINT_OK: [u8; 6] = [3, 9, 1, 0, 2, 3];
+
+    #[test]
+    fn hint_rows_splits_valid_hint() {
+        let h = HintRows::<2>::parse(&HINT_OK, 4).unwrap();
+        assert_eq!(h.rows(), &[&[3u8, 9][..], &[1u8][..]]);
+        let empty = HintRows::<2>::parse(&[0, 0, 0, 0, 0, 0], 4).unwrap();
+        assert_eq!(empty.rows(), &[&[][..], &[][..]]);
+        let full = HintRows::<2>::parse(&[0, 255, 7, 8, 2, 4], 4).unwrap();
+        assert_eq!(full.rows(), &[&[0u8, 255][..], &[7u8, 8][..]]);
+    }
+
+    #[test]
+    fn hint_rows_rejects_malformed() {
+        let reject = |h: &[u8]| HintRows::<2>::parse(h, 4).is_none();
+        // Length other than omega + K.
+        assert!(reject(&HINT_OK[..5]));
+        assert!(reject(&[3, 9, 1, 0, 2, 3, 0]));
+        assert!(reject(&[]));
+        // Decreasing end index.
+        assert!(reject(&[3, 9, 1, 0, 2, 1]));
+        // End index past omega.
+        assert!(reject(&[3, 9, 1, 0, 2, 5]));
+        assert!(reject(&[3, 9, 1, 0, 5, 5]));
+        // Positions within a row not strictly increasing.
+        assert!(reject(&[9, 3, 1, 0, 2, 3]));
+        assert!(reject(&[3, 3, 1, 0, 2, 3]));
+        // Nonzero unused position byte.
+        assert!(reject(&[3, 9, 1, 7, 2, 3]));
+    }
+
+    /// Positions restart at each row: row 1 may start below row 0's last.
+    #[test]
+    fn hint_rows_orders_within_row_only() {
+        let h = HintRows::<2>::parse(&[200, 201, 5, 0, 2, 3], 4).unwrap();
+        assert_eq!(h.rows(), &[&[200u8, 201][..], &[5u8][..]]);
     }
 }

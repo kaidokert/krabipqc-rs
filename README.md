@@ -21,7 +21,7 @@ parameter sets scale up proportionally.
 
 | Operation                    | Cortex-M3 .text | Cortex-M3 stack | RISC-V .text | RISC-V stack |
 |------------------------------|----------------:|----------------:|-------------:|-------------:|
-| ML-DSA-44 verify             |        13.8 KiB |       21 372 B  |    16.5 KiB  |    21 380 B  |
+| ML-DSA-44 verify             |        13.8 KiB |       21 308 B  |    16.5 KiB  |    21 316 B  |
 | ML-DSA-44 sign (`lowmem`)    |        15.6 KiB |       67 956 B  |    19.2 KiB  |    67 940 B  |
 | ML-KEM-512 decaps            |        16.2 KiB |       20 836 B  |    20.6 KiB  |    20 804 B  |
 

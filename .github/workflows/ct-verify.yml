@@ -122,8 +122,8 @@ jobs:
         run: cargo run --release -p ct-driver -- --target ${{ matrix.target }}
 
   # Linker-DCE panic-free audit: cross-build the ML-KEM keygen/encaps/decaps
-  # and ML-DSA keygen/sign paths as a staticlib and assert llvm-nm finds no
-  # core::panicking machinery. Hashing is stubbed: the sha3/shake/keccak
+  # and ML-DSA keygen/sign/verify paths as a staticlib and assert llvm-nm
+  # finds no core::panicking machinery. Hashing is stubbed: the sha3/shake/keccak
   # crates keep panic sites at "z", so this covers krabipqc's own code.
   # `lowmem` swaps in a different sign path.
   panic-audit:
