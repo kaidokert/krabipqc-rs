@@ -22,3 +22,6 @@ neg-controls = []
 
 [dependencies]
 krabipqc = { path = "../..", default-features = false }
+# Traits for the RustCrypto-API entry points; same versions krabipqc uses.
+kem = { version = "0.3", default-features = false }
+signature = { version = "3", default-features = false }

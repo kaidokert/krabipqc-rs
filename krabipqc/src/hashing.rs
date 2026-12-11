@@ -99,8 +99,9 @@ pub fn sha3_512(inputs: &[&[u8]]) -> [u8; 64] {
 
 // ── Stub implementations (cfg krabipqc_stub_hashing) ────────────────────────
 // Zero-filled output; sha3 and shake are never called, so their panic sites
-// are unreachable. The inputs go through `black_box` so that building them
-// (slicing, assembling piece lists) stays in the audited call graph.
+// are unreachable. Inputs and outputs go through `black_box`: building the
+// inputs (slicing, assembling piece lists) stays in the audited call graph,
+// and the samplers reading the output are not constant-folded away.
 
 /// Stub SHAKE-128 stream: squeeze produces zero bytes.
 #[cfg(krabipqc_stub_hashing)]
@@ -116,9 +117,8 @@ impl Shake128Stream {
     }
 
     pub fn squeeze(&mut self, out: &mut [u8]) {
-        for b in out.iter_mut() {
-            *b = 0;
-        }
+        out.fill(0);
+        core::hint::black_box(out);
     }
 }
 
@@ -136,30 +136,28 @@ impl Shake256Stream {
     }
 
     pub fn squeeze(&mut self, out: &mut [u8]) {
-        for b in out.iter_mut() {
-            *b = 0;
-        }
+        out.fill(0);
+        core::hint::black_box(out);
     }
 }
 
 #[cfg(krabipqc_stub_hashing)]
 pub fn shake256(inputs: &[&[u8]], out: &mut [u8]) {
     core::hint::black_box(inputs);
-    for b in out.iter_mut() {
-        *b = 0;
-    }
+    out.fill(0);
+    core::hint::black_box(out);
 }
 
 #[cfg(krabipqc_stub_hashing)]
 pub fn sha3_256(inputs: &[&[u8]]) -> [u8; 32] {
     core::hint::black_box(inputs);
-    [0u8; 32]
+    core::hint::black_box([0u8; 32])
 }
 
 #[cfg(krabipqc_stub_hashing)]
 pub fn sha3_512(inputs: &[&[u8]]) -> [u8; 64] {
     core::hint::black_box(inputs);
-    [0u8; 64]
+    core::hint::black_box([0u8; 64])
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

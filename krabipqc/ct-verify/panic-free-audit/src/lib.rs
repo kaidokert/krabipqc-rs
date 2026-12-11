@@ -1,5 +1,6 @@
 //! Linker-DCE audit for the krabipqc ML-KEM keygen, encaps and decaps and
-//! ML-DSA keygen, sign, verify and HashML-DSA sign and verify paths.
+//! ML-DSA keygen, sign, verify and HashML-DSA sign and verify paths, and
+//! ML-DSA verify through the RustCrypto `Verifier` API.
 //!
 //! Each `#[no_mangle] pub extern "C"` symbol exercises one operation the
 //! way a deployed consumer would: a `Result` is handled with `if let Ok`
@@ -31,10 +32,12 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
 use core::hint::black_box;
 use core::slice;
+use kem::KeyInit;
 use krabipqc::{
-    KeyGenSeed, PreHash, SigningRandomness, ml_dsa_44, ml_dsa_65, ml_dsa_87, ml_kem_512,
-    ml_kem_768, ml_kem_1024,
+    KeyGenSeed, MlDsa44, MlDsa65, MlDsa87, MlDsaSignature, MlDsaVerifier, PreHash,
+    SigningRandomness, ml_dsa_44, ml_dsa_65, ml_dsa_87, ml_kem_512, ml_kem_768, ml_kem_1024,
 };
+use signature::Verifier;
 
 /// Audit: ML-KEM-512 Decaps. Exercises the full `dk`-decoded decaps path.
 ///
@@ -431,28 +434,6 @@ pub unsafe extern "C" fn audit__mldsa_verify__44(
     unsafe { *ok_ptr = black_box(ok) }
 }
 
-/// Audit: ML-DSA-44 HashML-DSA Verify over a SHA-512 digest.
-///
-/// # Safety
-/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
-#[no_mangle]
-pub unsafe extern "C" fn audit__mldsa_hash_verify__44(
-    pk_ptr: *const [u8; ml_dsa_44::PK_BYTES],
-    digest_ptr: *const [u8; 64],
-    ctx_ptr: *const u8,
-    ctx_len: usize,
-    sig_ptr: *const [u8; ml_dsa_44::SIG_BYTES],
-    ok_ptr: *mut bool,
-) {
-    let pk = black_box(unsafe { &*pk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
-    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
-    let sig = black_box(unsafe { &*sig_ptr });
-    let ok = ml_dsa_44::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
-    unsafe { *ok_ptr = black_box(ok) }
-}
-
 /// Audit: ML-DSA-65 Verify, with runtime message and context lengths.
 ///
 /// # Safety
@@ -473,28 +454,6 @@ pub unsafe extern "C" fn audit__mldsa_verify__65(
     let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let sig = black_box(unsafe { &*sig_ptr });
     let ok = ml_dsa_65::verify(pk, m, ctx, sig);
-    unsafe { *ok_ptr = black_box(ok) }
-}
-
-/// Audit: ML-DSA-65 HashML-DSA Verify over a SHA-512 digest.
-///
-/// # Safety
-/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
-#[no_mangle]
-pub unsafe extern "C" fn audit__mldsa_hash_verify__65(
-    pk_ptr: *const [u8; ml_dsa_65::PK_BYTES],
-    digest_ptr: *const [u8; 64],
-    ctx_ptr: *const u8,
-    ctx_len: usize,
-    sig_ptr: *const [u8; ml_dsa_65::SIG_BYTES],
-    ok_ptr: *mut bool,
-) {
-    let pk = black_box(unsafe { &*pk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
-    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
-    let sig = black_box(unsafe { &*sig_ptr });
-    let ok = ml_dsa_65::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
     unsafe { *ok_ptr = black_box(ok) }
 }
 
@@ -521,24 +480,164 @@ pub unsafe extern "C" fn audit__mldsa_verify__87(
     unsafe { *ok_ptr = black_box(ok) }
 }
 
-/// Audit: ML-DSA-87 HashML-DSA Verify over a SHA-512 digest.
+/// Audit: ML-DSA-44 HashML-DSA Verify through `PreHash::new`, with runtime
+/// digest and context lengths.
 ///
 /// # Safety
-/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (64 B), `ctx_ptr` (`ctx_len` B),
-/// `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_verify__44(
+    pk_ptr: *const [u8; ml_dsa_44::PK_BYTES],
+    digest_ptr: *const u8,
+    digest_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_44::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    let ok = ml_dsa_44::hash_verify(pk, ph, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-44 Verify through the RustCrypto `Verifier` API, with
+/// runtime key, signature and message lengths.
+///
+/// # Safety
+/// `pk_ptr` (`pk_len` B), `m_ptr` (`m_len` B), `sig_ptr` (`sig_len` B)
+/// and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rustcrypto_verify__44(
+    pk_ptr: *const u8,
+    pk_len: usize,
+    m_ptr: *const u8,
+    m_len: usize,
+    sig_ptr: *const u8,
+    sig_len: usize,
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { slice::from_raw_parts(pk_ptr, pk_len) });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let sig = black_box(unsafe { slice::from_raw_parts(sig_ptr, sig_len) });
+    let ok = match (
+        MlDsaVerifier::<MlDsa44>::new_from_slice(pk),
+        MlDsaSignature::<MlDsa44>::try_from(sig),
+    ) {
+        (Ok(vk), Ok(sig)) => vk.verify(m, &sig).is_ok(),
+        _ => false,
+    };
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-65 HashML-DSA Verify through `PreHash::new`, with runtime
+/// digest and context lengths.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_hash_verify__65(
+    pk_ptr: *const [u8; ml_dsa_65::PK_BYTES],
+    digest_ptr: *const u8,
+    digest_len: usize,
+    ctx_ptr: *const u8,
+    ctx_len: usize,
+    sig_ptr: *const [u8; ml_dsa_65::SIG_BYTES],
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { &*pk_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
+    let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
+    let sig = black_box(unsafe { &*sig_ptr });
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    let ok = ml_dsa_65::hash_verify(pk, ph, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-65 Verify through the RustCrypto `Verifier` API, with
+/// runtime key, signature and message lengths.
+///
+/// # Safety
+/// `pk_ptr` (`pk_len` B), `m_ptr` (`m_len` B), `sig_ptr` (`sig_len` B)
+/// and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rustcrypto_verify__65(
+    pk_ptr: *const u8,
+    pk_len: usize,
+    m_ptr: *const u8,
+    m_len: usize,
+    sig_ptr: *const u8,
+    sig_len: usize,
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { slice::from_raw_parts(pk_ptr, pk_len) });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let sig = black_box(unsafe { slice::from_raw_parts(sig_ptr, sig_len) });
+    let ok = match (
+        MlDsaVerifier::<MlDsa65>::new_from_slice(pk),
+        MlDsaSignature::<MlDsa65>::try_from(sig),
+    ) {
+        (Ok(vk), Ok(sig)) => vk.verify(m, &sig).is_ok(),
+        _ => false,
+    };
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-87 HashML-DSA Verify through `PreHash::new`, with runtime
+/// digest and context lengths.
+///
+/// # Safety
+/// `pk_ptr` (`PK_BYTES`), `digest_ptr` (`digest_len` B), `ctx_ptr`
+/// (`ctx_len` B), `sig_ptr` (`SIG_BYTES`) and `ok_ptr` must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_hash_verify__87(
     pk_ptr: *const [u8; ml_dsa_87::PK_BYTES],
-    digest_ptr: *const [u8; 64],
+    digest_ptr: *const u8,
+    digest_len: usize,
     ctx_ptr: *const u8,
     ctx_len: usize,
     sig_ptr: *const [u8; ml_dsa_87::SIG_BYTES],
     ok_ptr: *mut bool,
 ) {
     let pk = black_box(unsafe { &*pk_ptr });
-    let digest = black_box(unsafe { &*digest_ptr });
+    let digest = black_box(unsafe { slice::from_raw_parts(digest_ptr, digest_len) });
     let ctx = black_box(unsafe { slice::from_raw_parts(ctx_ptr, ctx_len) });
     let sig = black_box(unsafe { &*sig_ptr });
-    let ok = ml_dsa_87::hash_verify(pk, PreHash::sha512(digest), ctx, sig);
+    let ph = PreHash::new(PreHash::OID_SHA512, digest);
+    let ok = ml_dsa_87::hash_verify(pk, ph, ctx, sig);
+    unsafe { *ok_ptr = black_box(ok) }
+}
+
+/// Audit: ML-DSA-87 Verify through the RustCrypto `Verifier` API, with
+/// runtime key, signature and message lengths.
+///
+/// # Safety
+/// `pk_ptr` (`pk_len` B), `m_ptr` (`m_len` B), `sig_ptr` (`sig_len` B)
+/// and `ok_ptr` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rustcrypto_verify__87(
+    pk_ptr: *const u8,
+    pk_len: usize,
+    m_ptr: *const u8,
+    m_len: usize,
+    sig_ptr: *const u8,
+    sig_len: usize,
+    ok_ptr: *mut bool,
+) {
+    let pk = black_box(unsafe { slice::from_raw_parts(pk_ptr, pk_len) });
+    let m = black_box(unsafe { slice::from_raw_parts(m_ptr, m_len) });
+    let sig = black_box(unsafe { slice::from_raw_parts(sig_ptr, sig_len) });
+    let ok = match (
+        MlDsaVerifier::<MlDsa87>::new_from_slice(pk),
+        MlDsaSignature::<MlDsa87>::try_from(sig),
+    ) {
+        (Ok(vk), Ok(sig)) => vk.verify(m, &sig).is_ok(),
+        _ => false,
+    };
     unsafe { *ok_ptr = black_box(ok) }
 }

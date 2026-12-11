@@ -138,7 +138,10 @@ jobs:
         lowmem: [false, true]
         target:
           - thumbv7m-none-eabi
+          - thumbv7em-none-eabi
+          - thumbv6m-none-eabi
           - riscv32imc-unknown-none-elf
+          - riscv32imac-unknown-none-elf
     steps:
       - uses: actions/checkout@v7
         with:

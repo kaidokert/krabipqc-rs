@@ -302,11 +302,15 @@ impl<'a> SkSecretReader<'a> {
     }
 }
 
-/// A signature's hint, accepted by FIPS 204 `HintBitUnpack` (Alg 21) and
-/// split into the set positions of each of its `K` rows. Verify walks
-/// these rows directly, so after [`HintRows::parse`] no count read from
-/// the signature is used to slice anything.
-pub(crate) struct HintRows<'a, const K: usize>([&'a [u8]; K]);
+/// A signature's hint, accepted by FIPS 204 `HintBitUnpack` (Alg 21).
+/// Holds the `omega` position bytes and the `K` cumulative row ends;
+/// [`HintRows::rows`] splits the positions by those ends, which
+/// [`HintRows::parse`] has already checked, so no count read from the
+/// signature can make a split fail.
+pub(crate) struct HintRows<'a, const K: usize> {
+    positions: &'a [u8],
+    ends: &'a [u8; K],
+}
 
 impl<'a, const K: usize> HintRows<'a, K> {
     /// `hint` is the `omega + K`-byte hint encoding: `omega` position bytes,
@@ -316,33 +320,41 @@ impl<'a, const K: usize> HintRows<'a, K> {
     /// nonzero unused position byte.
     pub(crate) fn parse(hint: &'a [u8], omega: usize) -> Option<Self> {
         let (positions, ends) = hint.split_at_checked(omega)?;
-        if ends.len() != K {
-            return None;
-        }
-        let mut rows: [&[u8]; K] = [&[]; K];
+        let ends: &[u8; K] = ends.try_into().ok()?;
         let mut rest = positions;
         let mut start = 0usize;
-        for (row, &end) in rows.iter_mut().zip(ends) {
+        for &end in ends {
             // Splitting off `end - start` bytes rejects an end past `omega`.
-            let (r, tail) = rest.split_at_checked(usize::from(end).checked_sub(start)?)?;
+            let (row, tail) = rest.split_at_checked(usize::from(end).checked_sub(start)?)?;
             let mut prev: Option<u8> = None;
-            for &pos in r {
+            for &pos in row {
                 if prev.is_some_and(|p| pos <= p) {
                     return None;
                 }
                 prev = Some(pos);
             }
-            *row = r;
             rest = tail;
             start = usize::from(end);
         }
-        rest.iter().all(|&b| b == 0).then_some(Self(rows))
+        rest.iter()
+            .all(|&b| b == 0)
+            .then_some(Self { positions, ends })
     }
 
-    /// The strictly increasing set positions of each row. A `u8` position
-    /// is always below `N` = 256.
-    pub(crate) fn rows(&self) -> &[&'a [u8]; K] {
-        &self.0
+    /// The `K` rows of strictly increasing set positions, in order. A `u8`
+    /// position is always below `N` = 256.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &'a [u8]> + use<'a, K> {
+        let mut rest = self.positions;
+        let mut start = 0usize;
+        self.ends.iter().map(move |&end| {
+            // `parse` checked every split, so the empty fallback is never taken.
+            let (row, tail) = rest
+                .split_at_checked(usize::from(end).saturating_sub(start))
+                .unwrap_or((&[], &[]));
+            rest = tail;
+            start = usize::from(end);
+            row
+        })
     }
 }
 
@@ -684,12 +696,16 @@ mod tests {
 
     #[test]
     fn hint_rows_splits_valid_hint() {
-        let h = HintRows::<2>::parse(&HINT_OK, 4).unwrap();
-        assert_eq!(h.rows(), &[&[3u8, 9][..], &[1u8][..]]);
-        let empty = HintRows::<2>::parse(&[0, 0, 0, 0, 0, 0], 4).unwrap();
-        assert_eq!(empty.rows(), &[&[][..], &[][..]]);
-        let full = HintRows::<2>::parse(&[0, 255, 7, 8, 2, 4], 4).unwrap();
-        assert_eq!(full.rows(), &[&[0u8, 255][..], &[7u8, 8][..]]);
+        let rows = |h: &[u8]| -> Vec<Vec<u8>> {
+            HintRows::<2>::parse(h, 4)
+                .unwrap()
+                .rows()
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+        assert_eq!(rows(&HINT_OK), [vec![3, 9], vec![1]]);
+        assert_eq!(rows(&[0, 0, 0, 0, 0, 0]), [vec![], vec![]]);
+        assert_eq!(rows(&[0, 255, 7, 8, 2, 4]), [vec![0, 255], vec![7, 8]]);
     }
 
     #[test]
@@ -707,6 +723,8 @@ mod tests {
         // Positions within a row not strictly increasing.
         assert!(reject(&[9, 3, 1, 0, 2, 3]));
         assert!(reject(&[3, 3, 1, 0, 2, 3]));
+        // End index past omega in a row other than the last.
+        assert!(reject(&[3, 9, 1, 0, 5, 3]));
         // Nonzero unused position byte.
         assert!(reject(&[3, 9, 1, 7, 2, 3]));
     }
@@ -715,6 +733,29 @@ mod tests {
     #[test]
     fn hint_rows_orders_within_row_only() {
         let h = HintRows::<2>::parse(&[200, 201, 5, 0, 2, 3], 4).unwrap();
-        assert_eq!(h.rows(), &[&[200u8, 201][..], &[5u8][..]]);
+        let rows: Vec<&[u8]> = h.rows().collect();
+        assert_eq!(rows, [&[200u8, 201][..], &[5u8][..]]);
+    }
+
+    /// An empty row between two non-empty ones (end == start mid-way).
+    #[test]
+    fn hint_rows_empty_middle_row() {
+        let h = HintRows::<3>::parse(&[4, 6, 0, 1, 1, 2], 3).unwrap();
+        let rows: Vec<&[u8]> = h.rows().collect();
+        assert_eq!(rows, [&[4u8][..], &[][..], &[6u8][..]]);
+    }
+
+    /// `sig_hint` takes the hint as the tail of `sig`, so a signature one
+    /// byte short or long leaves the wrong number of end indices.
+    #[test]
+    fn sig_hint_rejects_wrong_sig_length() {
+        use crate::params::ML_DSA_44;
+        let sig = vec![0u8; ML_DSA_44.sig_bytes];
+        assert!(sig_hint(&ML_DSA_44, &sig).is_some());
+        assert!(sig_hint(&ML_DSA_44, &sig[..sig.len() - 1]).is_none());
+        let mut long = sig.clone();
+        long.push(0);
+        assert!(sig_hint(&ML_DSA_44, &long).is_none());
+        assert!(sig_hint(&ML_DSA_44, &[]).is_none());
     }
 }
