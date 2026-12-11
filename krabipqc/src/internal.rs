@@ -112,6 +112,29 @@ where
     sign_internal_impl_pieces::<K, L, P>(params, sk, &[m_prime], rnd, sig_out)
 }
 
+/// The largest number of `M'` pieces sign and verify accept: the absorb
+/// list is a fixed-size array (no_std, no resize).
+const MAX_M_PRIME_PIECES: usize = 6;
+
+/// `mu = H(tr || M', 64)` (FIPS 204 Alg 7 line 6, Alg 8 line 7) with `M'`
+/// given in pieces. `false`, with `mu` untouched, for more than
+/// [`MAX_M_PRIME_PIECES`] pieces.
+fn absorb_mu(tr: &[u8; 64], m_prime_pieces: &[&[u8]], mu: &mut [u8; 64]) -> bool {
+    let mut absorb: [&[u8]; MAX_M_PRIME_PIECES + 1] = [&[]; MAX_M_PRIME_PIECES + 1];
+    let Some(list) = absorb.get_mut(..1 + m_prime_pieces.len()) else {
+        return false;
+    };
+    let Some((first, rest)) = list.split_first_mut() else {
+        return false;
+    };
+    *first = tr;
+    for (slot, piece) in rest.iter_mut().zip(m_prime_pieces) {
+        *slot = piece;
+    }
+    shake256(list, mu);
+    true
+}
+
 /// Same as [`sign_internal_impl`] but absorbs `M'` from a slice of
 /// byte slices, so callers (per-set `sign` / `hash_sign`, TLS
 /// transcripts) don't have to materialize a contiguous `M'` on stack.
@@ -128,7 +151,6 @@ pub fn sign_internal_impl_pieces<const K: usize, const L: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
-    const MAX_M_PRIME_PIECES: usize = 6;
     // BufferTooSmall multiplexes three shape contracts here: caller's
     // sk / sig_out lengths must match params, and the M' absorb list
     // must fit the fixed-size scratch array. Each is structurally
@@ -194,12 +216,9 @@ where
     }
 
     let mut mu = Zeroizing::new([0u8; 64]);
-    let mut absorb: [&[u8]; MAX_M_PRIME_PIECES + 1] = [&[]; MAX_M_PRIME_PIECES + 1];
-    absorb[0] = &*tr;
-    for (i, p) in m_prime_pieces.iter().enumerate() {
-        absorb[i + 1] = p;
+    if !absorb_mu(&tr, m_prime_pieces, &mut mu) {
+        return Err(encoding::EncodeError::BufferTooSmall);
     }
-    shake256(&absorb[..1 + m_prime_pieces.len()], &mut *mu);
 
     let mut rho_pp = Zeroizing::new([0u8; 64]);
     shake256(&[&*big_k, rnd, &*mu], &mut *rho_pp);
@@ -426,7 +445,6 @@ pub fn verify_internal_impl_pieces<const K: usize, const L: usize, P>(
 where
     P: Personality + FieldExt<P>,
 {
-    const MAX_M_PRIME_PIECES: usize = 6;
     if m_prime_pieces.len() > MAX_M_PRIME_PIECES
         || pk.len() != params.pk_bytes
         || sig.len() != params.sig_bytes
@@ -434,19 +452,15 @@ where
         return false;
     }
 
-    let mut rho = [0u8; 32];
-    rho.copy_from_slice(&pk[..32]);
-
-    let mut c_tilde_buf = [0u8; MAX_CTILDE_BYTES];
-    let c_tilde = &mut c_tilde_buf[..params.ctilde_bytes];
-    c_tilde.copy_from_slice(&sig[..params.ctilde_bytes]);
-
-    // Validate once so the later `h_bit` / `h_weight` reads can skip
-    // bounds checks.
-    let hint = encoding::sig_hint_slice::<K, L>(params, sig);
-    if !encoding::validate_hint_bytes::<K>(hint, params.omega) {
+    let Some(rho) = pk.first_chunk::<32>() else {
         return false;
-    }
+    };
+    let Some(c_tilde) = sig.get(..params.ctilde_bytes) else {
+        return false;
+    };
+    let Some(hint) = encoding::sig_hint::<K, L>(params, sig) else {
+        return false;
+    };
 
     // `z` is decoded whole because every result row references all L
     // rows in the matrix-vector product below; streaming would
@@ -467,19 +481,12 @@ where
         }
     }
 
-    if encoding::h_weight::<K>(hint, params.omega) as usize > params.omega {
-        return false;
-    }
-
     let mut tr = [0u8; 64];
     shake256(&[pk], &mut tr);
     let mut mu = [0u8; 64];
-    let mut absorb: [&[u8]; MAX_M_PRIME_PIECES + 1] = [&[]; MAX_M_PRIME_PIECES + 1];
-    absorb[0] = &tr;
-    for (i, p) in m_prime_pieces.iter().enumerate() {
-        absorb[i + 1] = p;
+    if !absorb_mu(&tr, m_prime_pieces, &mut mu) {
+        return false;
     }
-    shake256(&absorb[..1 + m_prime_pieces.len()], &mut mu);
 
     let mut c_hat = sample_in_ball(c_tilde, params.tau);
     ntt::ntt::<P>(&mut c_hat);
@@ -492,13 +499,15 @@ where
 
     let mut w1_buf = [0u8; MAX_W1_PACKED_BYTES];
     let w1_len = K * 32 * params.w1_bits;
-    let w1_packed = &mut w1_buf[..w1_len];
+    let Some(w1_packed) = w1_buf.get_mut(..w1_len) else {
+        return false;
+    };
     let w1_chunk = 32 * params.w1_bits;
 
-    for i in 0..K {
+    for (i, hint_row) in hint.rows().enumerate() {
         let mut row = Poly::<u32>::zero();
         for j in 0..L {
-            let a_ij = rej_ntt_poly(&rho, j as u8, i as u8);
+            let a_ij = rej_ntt_poly(rho, j as u8, i as u8);
             let p = ntt::mul_ntt::<P>(&a_ij, &z.v[j]);
             row = row.add(&p, Q);
         }
@@ -517,14 +526,14 @@ where
 
         ntt::inv_ntt::<P>(&mut row);
 
-        // Walk the row's hint positions once; positions are strictly
-        // increasing per validate_hint_bytes, so a peeking pointer
-        // tracks h(k) without rescanning the slice for each k.
-        let mut hint_iter = encoding::h_row_positions::<K>(hint, params.omega, i).peekable();
+        // Walk the row's hint positions once; they are strictly
+        // increasing, so the head of the remaining slice tracks h(k)
+        // without rescanning the row for each k.
+        let mut rem = hint_row;
         for k in 0..N {
-            let h = match hint_iter.peek() {
-                Some(&pos) if pos == k => {
-                    hint_iter.next();
+            let h = match rem.split_first() {
+                Some((&pos, tail)) if usize::from(pos) == k => {
+                    rem = tail;
                     1
                 }
                 _ => 0,
@@ -544,7 +553,9 @@ where
     }
 
     let mut c_tilde_prime_buf = [0u8; MAX_CTILDE_BYTES];
-    let c_tilde_prime = &mut c_tilde_prime_buf[..params.ctilde_bytes];
+    let Some(c_tilde_prime) = c_tilde_prime_buf.get_mut(..params.ctilde_bytes) else {
+        return false;
+    };
     shake256(&[&mu, w1_packed], c_tilde_prime);
 
     c_tilde == c_tilde_prime
@@ -628,6 +639,114 @@ mod tests {
             &[&mp],
             &sig
         ));
+    }
+
+    /// Each malformed-hint rule rejects a signature that verifies
+    /// untampered. The hint is the last `omega + K` bytes of the signature.
+    fn malformed_hint_rejected<const K: usize, const L: usize>(params: &Params<K, L>) {
+        let mut pk = vec![0u8; params.pk_bytes];
+        let mut sk = vec![0u8; params.sk_bytes];
+        keygen_internal_impl::<K, L, Nct>(params, &[3u8; 32], &mut pk, &mut sk).unwrap();
+        let mp = message_prime(b"", b"msg");
+        let mut sig = vec![0u8; params.sig_bytes];
+        sign_internal_impl_pieces::<K, L, Nct>(params, &sk, &[&mp], &[0u8; 32], &mut sig).unwrap();
+        let verify =
+            |sig: &[u8]| verify_internal_impl_pieces::<K, L, Nct>(params, &pk, &[&mp], sig);
+        assert!(verify(&sig));
+
+        let hint_off = params.sig_bytes - params.omega - K;
+        let ends = hint_off + params.omega;
+        let weight = usize::from(sig[ends + K - 1]);
+        assert!(
+            weight >= 2 && weight < params.omega,
+            "seed gives a usable hint"
+        );
+        // Each corruption must be caught by hint parsing itself, not only
+        // by the later c_tilde comparison.
+        let rejected = |f: &dyn Fn(&mut [u8])| {
+            let mut t = sig.clone();
+            f(&mut t);
+            encoding::sig_hint::<K, L>(params, &t).is_none() && !verify(&t)
+        };
+        let over_omega = params.omega as u8 + 1;
+        // Last end index past omega.
+        assert!(rejected(&|t| t[ends + K - 1] = over_omega));
+        // First end index past omega.
+        assert!(rejected(&|t| t[ends] = over_omega));
+        // An end index below the one before it.
+        assert!(rejected(&|t| {
+            t[ends] = t[ends + K - 1];
+            t[ends + 1] = 0;
+        }));
+        // Nonzero unused position byte.
+        assert!(rejected(&|t| t[hint_off + params.omega - 1] = 1));
+        // Within the first row that has two positions: swapped, and repeated.
+        let mut start = 0;
+        let row = (0..K).map(|i| usize::from(sig[ends + i])).find_map(|end| {
+            let r = (start, end);
+            start = end;
+            (end - r.0 >= 2).then_some(r.0)
+        });
+        let first = hint_off + row.expect("seed gives a row with two positions");
+        assert!(rejected(&|t| t.swap(first, first + 1)));
+        assert!(rejected(&|t| t[first + 1] = t[first]));
+        // Truncated signature.
+        assert!(!verify(&sig[..sig.len() - 1]));
+    }
+
+    #[test]
+    fn absorb_mu_piece_limit() {
+        let tr = [7u8; 64];
+        let piece: &[u8] = b"ab";
+        // Zero pieces absorb tr alone.
+        let mut mu = [0u8; 64];
+        assert!(absorb_mu(&tr, &[], &mut mu));
+        let mut expect = [0u8; 64];
+        shake256(&[&tr], &mut expect);
+        assert_eq!(mu, expect);
+        // The pieces absorb as one concatenated M'.
+        let pieces = [piece; MAX_M_PRIME_PIECES];
+        assert!(absorb_mu(&tr, &pieces, &mut mu));
+        shake256(&[&tr, &piece.repeat(MAX_M_PRIME_PIECES)], &mut expect);
+        assert_eq!(mu, expect);
+        // One piece too many is rejected and leaves mu untouched.
+        let mut mu = [0x5au8; 64];
+        assert!(!absorb_mu(&tr, &[piece; MAX_M_PRIME_PIECES + 1], &mut mu));
+        assert_eq!(mu, [0x5au8; 64]);
+    }
+
+    /// Sign and verify reject more than `MAX_M_PRIME_PIECES` pieces of `M'`.
+    #[test]
+    fn too_many_m_prime_pieces_rejected() {
+        let mut pk = vec![0u8; ML_DSA_44.pk_bytes];
+        let mut sk = vec![0u8; ML_DSA_44.sk_bytes];
+        keygen_internal_impl::<4, 4, Nct>(&ML_DSA_44, &[1u8; 32], &mut pk, &mut sk).unwrap();
+        let piece: &[u8] = b"m";
+        let mut sig = vec![0u8; ML_DSA_44.sig_bytes];
+        let pieces = [piece; MAX_M_PRIME_PIECES];
+        sign_internal_impl_pieces::<4, 4, Nct>(&ML_DSA_44, &sk, &pieces, &[0u8; 32], &mut sig)
+            .unwrap();
+        assert!(verify_internal_impl_pieces::<4, 4, Nct>(
+            &ML_DSA_44, &pk, &pieces, &sig
+        ));
+
+        let too_many = [piece; MAX_M_PRIME_PIECES + 1];
+        assert_eq!(
+            sign_internal_impl_pieces::<4, 4, Nct>(
+                &ML_DSA_44, &sk, &too_many, &[0u8; 32], &mut sig
+            ),
+            Err(encoding::EncodeError::BufferTooSmall)
+        );
+        assert!(!verify_internal_impl_pieces::<4, 4, Nct>(
+            &ML_DSA_44, &pk, &too_many, &sig
+        ));
+    }
+
+    #[test]
+    fn malformed_hint_rejected_all_sets() {
+        malformed_hint_rejected(&ML_DSA_44);
+        malformed_hint_rejected(&ML_DSA_65);
+        malformed_hint_rejected(&ML_DSA_87);
     }
 
     /// Same inputs through `Nct` and `Ct` must produce byte-identical
