@@ -314,9 +314,8 @@ impl<'a, const K: usize> HintRows<'a, K> {
     /// `hint` is the `omega + K`-byte hint encoding: `omega` position bytes,
     /// then each row's cumulative end index. `None` for a `hint` of another
     /// length, or any encoding `HintBitUnpack` rejects: a decreasing or
-    /// over-`omega` end index,
-    /// positions within a row that are not strictly increasing, or a
-    /// nonzero unused position byte.
+    /// over-`omega` end index, positions within a row that are not strictly
+    /// increasing, or a nonzero unused position byte.
     pub(crate) fn parse(hint: &'a [u8], omega: usize) -> Option<Self> {
         let (positions, ends) = hint.split_at_checked(omega)?;
         let ends: &[u8; K] = ends.try_into().ok()?;
