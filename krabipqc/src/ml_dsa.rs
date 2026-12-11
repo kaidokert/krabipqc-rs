@@ -32,13 +32,24 @@ macro_rules! per_set {
             pub fn keygen_from_seed(xi: &KeyGenSeed) -> ([u8; PK_BYTES], [u8; SK_BYTES]) {
                 let mut pk = [0u8; PK_BYTES];
                 let mut sk = [0u8; SK_BYTES];
+                keygen_into(xi, &mut pk, &mut sk);
+                (pk, sk)
+            }
+
+            /// [`keygen_from_seed`] writing into caller-owned buffers, so
+            /// the RustCrypto signer can generate straight into its
+            /// zeroizing storage.
+            pub(crate) fn keygen_into(
+                xi: &KeyGenSeed,
+                pk: &mut [u8; PK_BYTES],
+                sk: &mut [u8; SK_BYTES],
+            ) {
                 internal::keygen_internal_impl::<$k, $l, $s, Ct>(
                     &$params,
                     &xi.0,
-                    zerocopy::transmute_mut!(&mut pk),
-                    zerocopy::transmute_mut!(&mut sk),
+                    zerocopy::transmute_mut!(pk),
+                    zerocopy::transmute_mut!(sk),
                 );
-                (pk, sk)
             }
 
             /// Low-level ML-DSA Sign (FIPS 204 §6 Alg 2). Takes the
@@ -229,9 +240,26 @@ macro_rules! per_set {
                 }
                 impl rand_core::TryCryptoRng for FixedRng {}
 
+                struct FailingRng;
+                impl rand_core::TryRng for FailingRng {
+                    type Error = core::fmt::Error;
+                    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+                        Err(core::fmt::Error)
+                    }
+                    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+                        Err(core::fmt::Error)
+                    }
+                    fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+                        Err(core::fmt::Error)
+                    }
+                }
+                impl rand_core::TryCryptoRng for FailingRng {}
+
                 #[test]
                 fn keygen_via_rng() {
-                    keygen(&mut FixedRng(0x42)).unwrap();
+                    let Ok(keys) = keygen(&mut FixedRng(0x42));
+                    assert_eq!(keys, keygen_from_seed(&KeyGenSeed([0x42; 32])));
+                    assert_eq!(keygen(&mut FailingRng), Err(core::fmt::Error));
                 }
 
                 #[test]

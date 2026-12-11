@@ -22,7 +22,7 @@ parameter sets scale up proportionally.
 | Operation                    | Cortex-M3 .text | Cortex-M3 stack | RISC-V .text | RISC-V stack |
 |------------------------------|----------------:|----------------:|-------------:|-------------:|
 | ML-DSA-44 verify             |        13.7 KiB |       21 228 B  |    16.4 KiB  |    21 236 B  |
-| ML-DSA-44 sign (`lowmem`)    |        15.6 KiB |       67 908 B  |    19.2 KiB  |    67 876 B  |
+| ML-DSA-44 sign (`lowmem`)    |        15.3 KiB |       67 868 B  |    19.0 KiB  |    67 844 B  |
 | ML-KEM-512 decaps            |        16.2 KiB |       20 836 B  |    20.6 KiB  |    20 804 B  |
 
 Default sign peak is ~80 KiB stack; `lowmem` re-derives NTT vectors per retry

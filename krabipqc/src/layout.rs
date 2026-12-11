@@ -8,6 +8,7 @@
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
+use crate::params::D;
 use crate::poly::PolyBytes;
 
 /// `pk = rho || SimpleBitPack_10(t1)`.
@@ -19,7 +20,7 @@ pub(crate) struct PublicKey<const K: usize> {
 }
 
 /// `sk = rho || K || tr || BitPack(s1) || BitPack(s2) || BitPack(t0)`, with
-/// `S` = bitlen(2·eta) bits per `s1` / `s2` coefficient and 13 per `t0`
+/// `S` = bitlen(2·eta) bits per `s1` / `s2` coefficient and `D` per `t0`
 /// coefficient.
 #[derive(FromBytes, IntoBytes, Immutable, KnownLayout, Unaligned)]
 #[repr(C)]
@@ -29,7 +30,7 @@ pub(crate) struct SecretKey<const K: usize, const L: usize, const S: usize> {
     pub(crate) tr: [u8; 64],
     pub(crate) s1: [PolyBytes<S>; L],
     pub(crate) s2: [PolyBytes<S>; K],
-    pub(crate) t0: [PolyBytes<13>; K],
+    pub(crate) t0: [PolyBytes<{ D as usize }>; K],
 }
 
 #[cfg(test)]

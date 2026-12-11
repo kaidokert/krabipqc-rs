@@ -13,7 +13,7 @@
 
 use crate::encoding::EncodeError;
 use crate::mlkem::params::{N, Q};
-use crate::poly::Poly;
+use crate::poly::{Poly, pack_bits};
 use crate::polyvec::PolyVec;
 
 const Q_VAL: u32 = Q;
@@ -82,40 +82,17 @@ pub(crate) fn byte_decode_msg(bytes: &[u8; 32]) -> Poly<u32> {
     unpack_bits(bytes, 1)
 }
 
-/// Packs `p` at `d` bits per coefficient into `out`, which the wrappers
-/// size to exactly `32 * d` bytes. At most 19 bits are pending at once
-/// (7 carried plus 12 new), so a `u32` accumulator suffices. Out of line
-/// so every width and call site shares one copy.
-#[inline(never)]
-fn pack_bits(p: &Poly<u32>, d: u32, out: &mut [u8]) {
-    let mut acc: u32 = 0;
-    let mut bits: u32 = 0;
-    // `out` holds exactly the bytes the coefficients emit, so `next`
-    // never runs dry; the `if let` keeps that fact out of the panic path.
-    let mut bytes = out.iter_mut();
-    for &c in &p.coeffs {
-        acc |= c << bits;
-        bits += d;
-        while bits >= 8 {
-            if let Some(b) = bytes.next() {
-                *b = acc as u8;
-            }
-            acc >>= 8;
-            bits -= 8;
-        }
-    }
-}
-
 /// Inverse of [`pack_bits`]. At most 11 bits are pending when a byte is
-/// added, so 19 bits again bound the accumulator. Out of line for the
-/// same reason as [`pack_bits`].
+/// added, so 19 bits bound the accumulator. Out of line so every width
+/// and call site shares one copy.
 #[inline(never)]
 fn unpack_bits(bytes: &[u8], d: u32) -> Poly<u32> {
     let mut out = Poly::<u32>::zero();
     let mask = (1u32 << d) - 1;
     let mut acc: u32 = 0;
     let mut bits: u32 = 0;
-    // See `pack_bits`: `bytes` holds exactly what the coefficients consume.
+    // `bytes` holds exactly what the coefficients consume, so `next`
+    // never runs dry; the `if let` keeps that fact out of the panic path.
     let mut src = bytes.iter();
     for c in out.coeffs.iter_mut() {
         while bits < d {

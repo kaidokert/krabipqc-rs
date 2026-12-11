@@ -10,10 +10,7 @@
 //!
 //! Trait methods route through the corresponding [`crate::ml_kem_512`] /
 //! [`crate::ml_dsa_44`] / etc. facades. The ML-KEM paths cannot fail once
-//! an `Ek` or `Dk` exists, since construction runs the modulus check. The
-//! infallible ML-DSA trait paths cross a structurally-unreachable
-//! `EncodeError` arm via `.expect` so a mismatched const-generic pinning
-//! surfaces loudly in debug.
+//! an `Ek` or `Dk` exists, since construction runs the modulus check.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -106,7 +103,11 @@ pub trait MlDsaParams:
     type SigSize: ArraySize + PartialEq + Eq;
 
     #[doc(hidden)]
-    fn dsa_keygen(xi: &[u8; 32]) -> (Array<u8, Self::PkSize>, Array<u8, Self::SkSize>);
+    fn dsa_keygen(
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    );
     #[doc(hidden)]
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -278,9 +279,12 @@ impl MlDsaParams for MlDsa44 {
     type SkSize = sizes::U2560;
     type SigSize = sizes::U2420;
 
-    fn dsa_keygen(xi: &[u8; 32]) -> (Array<u8, Self::PkSize>, Array<u8, Self::SkSize>) {
-        let (pk, sk) = crate::ml_dsa_44::keygen_from_seed(&crate::KeyGenSeed(*xi));
-        (Array::from(pk), Array::from(sk))
+    fn dsa_keygen(
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_44::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -324,9 +328,12 @@ impl MlDsaParams for MlDsa65 {
     type SkSize = sizes::U4032;
     type SigSize = sizes::U3309;
 
-    fn dsa_keygen(xi: &[u8; 32]) -> (Array<u8, Self::PkSize>, Array<u8, Self::SkSize>) {
-        let (pk, sk) = crate::ml_dsa_65::keygen_from_seed(&crate::KeyGenSeed(*xi));
-        (Array::from(pk), Array::from(sk))
+    fn dsa_keygen(
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_65::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -370,9 +377,12 @@ impl MlDsaParams for MlDsa87 {
     type SkSize = sizes::U4896;
     type SigSize = sizes::U4627;
 
-    fn dsa_keygen(xi: &[u8; 32]) -> (Array<u8, Self::PkSize>, Array<u8, Self::SkSize>) {
-        let (pk, sk) = crate::ml_dsa_87::keygen_from_seed(&crate::KeyGenSeed(*xi));
-        (Array::from(pk), Array::from(sk))
+    fn dsa_keygen(
+        xi: &crate::KeyGenSeed,
+        pk: &mut Array<u8, Self::PkSize>,
+        sk: &mut Array<u8, Self::SkSize>,
+    ) {
+        crate::ml_dsa_87::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
     fn dsa_sign(
         sk: &Array<u8, Self::SkSize>,
@@ -645,13 +655,16 @@ impl<P: MlDsaParams> RandomizedSigner<MlDsaSignature<P>> for MlDsaSigner<P> {
 
 impl<P: MlDsaParams> Generate for MlDsaSigner<P> {
     fn try_generate_from_rng<R: TryCryptoRng + ?Sized>(rng: &mut R) -> Result<Self, R::Error> {
-        let mut xi = Zeroizing::new([0u8; 32]);
-        rng.try_fill_bytes(&mut *xi)?;
-        let (pk_bytes, sk_bytes) = P::dsa_keygen(&xi);
-        Ok(Self {
-            sk: Zeroizing::new(sk_bytes),
-            vk: MlDsaVerifier { pk: pk_bytes },
-        })
+        let mut xi = Zeroizing::new(crate::KeyGenSeed([0u8; 32]));
+        rng.try_fill_bytes(&mut xi.0)?;
+        let mut signer = Self {
+            sk: Zeroizing::new(Array::default()),
+            vk: MlDsaVerifier {
+                pk: Array::default(),
+            },
+        };
+        P::dsa_keygen(&xi, &mut signer.vk.pk, &mut signer.sk);
+        Ok(signer)
     }
 }
 

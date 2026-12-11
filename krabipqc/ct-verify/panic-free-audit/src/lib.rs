@@ -1,7 +1,7 @@
 //! Linker-DCE audit for the krabipqc ML-KEM keygen, encaps and decaps and
-//! ML-DSA keygen, sign, verify and HashML-DSA sign and verify paths, and
-//! ML-DSA keygen and verify through the RustCrypto `Generate` and
-//! `Verifier` APIs.
+//! ML-DSA seeded and RNG-driven keygen, sign, verify and HashML-DSA sign
+//! and verify paths, and ML-DSA keygen and verify through the RustCrypto
+//! `Generate` and `Verifier` APIs.
 //!
 //! Each `#[no_mangle] pub extern "C"` symbol exercises one operation the
 //! way a deployed consumer would: a `Result` is handled with `if let Ok`
@@ -643,44 +643,107 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_verify__87(
     unsafe { *ok_ptr = black_box(ok) }
 }
 
-/// RNG for the RustCrypto keygen entries. Its output passes through
-/// `black_box`, so keygen is not specialised to a known seed.
+/// RNG for the RNG-driven keygen entries. Its output and its success both
+/// pass through `black_box`, so keygen is not specialised to a known seed
+/// and the error path stays reachable.
 struct OpaqueRng;
 
 impl rand_core::TryRng for OpaqueRng {
-    type Error = core::convert::Infallible;
+    type Error = core::fmt::Error;
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        Ok(black_box(0))
+        let mut b = [0u8; 4];
+        self.try_fill_bytes(&mut b)?;
+        Ok(u32::from_le_bytes(b))
     }
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        Ok(black_box(0))
+        let mut b = [0u8; 8];
+        self.try_fill_bytes(&mut b)?;
+        Ok(u64::from_le_bytes(b))
     }
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
         dst.fill(0);
         black_box(dst);
-        Ok(())
+        if black_box(true) {
+            Ok(())
+        } else {
+            Err(core::fmt::Error)
+        }
     }
 }
 
 impl rand_core::TryCryptoRng for OpaqueRng {}
 
+/// Audit: RNG-driven ML-DSA-44 KeyGen.
+///
+/// # Safety
+/// `pk_ptr` / `sk_ptr` (`PK_BYTES` / `SK_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rng_keygen__44(
+    pk_ptr: *mut [u8; ml_dsa_44::PK_BYTES],
+    sk_ptr: *mut [u8; ml_dsa_44::SK_BYTES],
+) {
+    if let Ok((pk, sk)) = ml_dsa_44::keygen(&mut OpaqueRng) {
+        unsafe {
+            *pk_ptr = black_box(pk);
+            *sk_ptr = black_box(sk);
+        }
+    }
+}
+
+/// Audit: RNG-driven ML-DSA-65 KeyGen.
+///
+/// # Safety
+/// `pk_ptr` / `sk_ptr` (`PK_BYTES` / `SK_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rng_keygen__65(
+    pk_ptr: *mut [u8; ml_dsa_65::PK_BYTES],
+    sk_ptr: *mut [u8; ml_dsa_65::SK_BYTES],
+) {
+    if let Ok((pk, sk)) = ml_dsa_65::keygen(&mut OpaqueRng) {
+        unsafe {
+            *pk_ptr = black_box(pk);
+            *sk_ptr = black_box(sk);
+        }
+    }
+}
+
+/// Audit: RNG-driven ML-DSA-87 KeyGen.
+///
+/// # Safety
+/// `pk_ptr` / `sk_ptr` (`PK_BYTES` / `SK_BYTES`) must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn audit__mldsa_rng_keygen__87(
+    pk_ptr: *mut [u8; ml_dsa_87::PK_BYTES],
+    sk_ptr: *mut [u8; ml_dsa_87::SK_BYTES],
+) {
+    if let Ok((pk, sk)) = ml_dsa_87::keygen(&mut OpaqueRng) {
+        unsafe {
+            *pk_ptr = black_box(pk);
+            *sk_ptr = black_box(sk);
+        }
+    }
+}
+
 /// Audit: ML-DSA-44 KeyGen through the RustCrypto `Generate` API.
 #[no_mangle]
 pub extern "C" fn audit__mldsa_rustcrypto_keygen__44() {
-    let Ok(signer) = MlDsaSigner::<MlDsa44>::try_generate_from_rng(&mut OpaqueRng);
-    black_box(&signer);
+    if let Ok(signer) = MlDsaSigner::<MlDsa44>::try_generate_from_rng(&mut OpaqueRng) {
+        black_box(&signer);
+    }
 }
 
 /// Audit: ML-DSA-65 KeyGen through the RustCrypto `Generate` API.
 #[no_mangle]
 pub extern "C" fn audit__mldsa_rustcrypto_keygen__65() {
-    let Ok(signer) = MlDsaSigner::<MlDsa65>::try_generate_from_rng(&mut OpaqueRng);
-    black_box(&signer);
+    if let Ok(signer) = MlDsaSigner::<MlDsa65>::try_generate_from_rng(&mut OpaqueRng) {
+        black_box(&signer);
+    }
 }
 
 /// Audit: ML-DSA-87 KeyGen through the RustCrypto `Generate` API.
 #[no_mangle]
 pub extern "C" fn audit__mldsa_rustcrypto_keygen__87() {
-    let Ok(signer) = MlDsaSigner::<MlDsa87>::try_generate_from_rng(&mut OpaqueRng);
-    black_box(&signer);
+    if let Ok(signer) = MlDsaSigner::<MlDsa87>::try_generate_from_rng(&mut OpaqueRng) {
+        black_box(&signer);
+    }
 }

@@ -14,7 +14,7 @@
 
 use crate::layout::{PublicKey, SecretKey};
 use crate::params::{D, Eta, N, Params, Q, to_signed};
-use crate::poly::Poly;
+use crate::poly::{Poly, pack_bits, pack_values};
 use crate::polyvec::PolyVec;
 use crate::sampling::bit_unpack_signed;
 
@@ -53,29 +53,9 @@ pub(crate) const fn bitlen(mut a: u32) -> usize {
 
 /// SimpleBitPack (FIPS 204 Alg 16) into `out`, which callers size to
 /// exactly `32 * c_bits` bytes.
+#[inline(always)]
 pub(crate) fn simple_bit_pack(p: &Poly<u32>, c_bits: usize, out: &mut [u8]) {
-    pack_coeffs(p.coeffs.iter().map(|&c| u64::from(c)), c_bits, out);
-}
-
-/// Packs `c_bits`-bit values into `out`, least significant bit first. With
-/// `c_bits` at most 20, at most 27 bits are pending, so a `u64` holds them.
-/// `out` holds exactly the bytes the 256 values emit; writing through its
-/// iterator keeps a mismatch from reaching a panic path.
-fn pack_coeffs(values: impl Iterator<Item = u64>, c_bits: usize, out: &mut [u8]) {
-    let mut acc: u64 = 0;
-    let mut bits_in_acc: u32 = 0;
-    let mut bytes = out.iter_mut();
-    for v in values {
-        acc |= v << bits_in_acc;
-        bits_in_acc += c_bits as u32;
-        while bits_in_acc >= 8 {
-            if let Some(b) = bytes.next() {
-                *b = acc as u8;
-            }
-            acc >>= 8;
-            bits_in_acc -= 8;
-        }
-    }
+    pack_bits(p, c_bits as u32, out);
 }
 
 /// SimpleBitUnpack (FIPS 204 Alg 18): inverse of [`simple_bit_pack`].
@@ -110,12 +90,15 @@ pub(crate) fn bit_unpack(bytes: &[u8], b: u32, c_bits: usize) -> Result<Poly<u32
 /// the FIPS `a` argument is implicit since the caller computes
 /// `c_bits` from `bitlen(a + b)` and we only need `b` to recover the
 /// centered value.
+#[inline(never)]
 pub(crate) fn bit_pack(p: &Poly<u32>, b: u32, c_bits: usize, out: &mut [u8]) {
-    let values = p.coeffs.iter().map(|&canon| {
-        let centered = i64::from(to_signed(canon, Q));
-        (i64::from(b) - centered) as u64
-    });
-    pack_coeffs(values, c_bits, out);
+    // `b - centered` lies in `[0, a + b]`, so the wrapping `u32` difference
+    // is exact.
+    let values = p
+        .coeffs
+        .iter()
+        .map(|&canon| b.wrapping_sub(to_signed(canon, Q) as u32));
+    pack_values(values, c_bits as u32, out);
 }
 
 /// `i`-th `t1` row decoded straight from `pk`, without touching the
@@ -150,13 +133,9 @@ fn sk_s_packing<const K: usize, const L: usize>(params: &Params<K, L>) -> (u32, 
     (eta, bitlen(eta.saturating_mul(2)))
 }
 
-/// `(b, bits)` for the `t0` BitPack range. `D` is a compile-time
-/// constant, so these fold and can't overflow at runtime.
-fn sk_t0_packing() -> (u32, usize) {
-    let t0_b = 1u32 << (D - 1);
-    let t0_a = t0_b - 1;
-    (t0_b, bitlen(t0_a + t0_b))
-}
+/// `(b, bits)` for the `t0` BitPack range `[-(2^(D-1) - 1), 2^(D-1)]`,
+/// which spans `D` bits.
+const T0_PACKING: (u32, usize) = (1 << (D - 1), D as usize);
 
 /// Decode `s1` / `s2` / `t0` from `sk` straight into the caller's NTT
 /// slots, in canonical (pre-NTT) form. Bypasses the whole-sk
@@ -173,7 +152,7 @@ pub(crate) fn decode_sk_secrets<const K: usize, const L: usize>(
 ) -> Result<(), EncodeError> {
     let (eta, eta_bits) = sk_s_packing(params);
     let s_chunk = eta_bits.saturating_mul(32);
-    let (t0_b, t0_bits) = sk_t0_packing();
+    let (t0_b, t0_bits) = T0_PACKING;
     let t0_chunk = t0_bits.saturating_mul(32);
 
     // Skip the rho / K / tr header; the caller lifts those out itself.
@@ -242,7 +221,7 @@ impl<'a> SkSecretReader<'a> {
     ) -> Result<Self, EncodeError> {
         let (eta, eta_bits) = sk_s_packing(params);
         let s_chunk = eta_bits.saturating_mul(32);
-        let (t0_b, t0_bits) = sk_t0_packing();
+        let (t0_b, t0_bits) = T0_PACKING;
         let t0_chunk = t0_bits.saturating_mul(32);
         let body = sk.get(128..).ok_or(EncodeError::BufferTooSmall)?;
         let (s1, rest) = body
@@ -382,6 +361,8 @@ pub(crate) fn sk_encode<const K: usize, const L: usize, const S: usize>(
     t0: &PolyVec<u32, K>,
     out: &mut SecretKey<K, L, S>,
 ) {
+    const { assert!(S == 3 || S == 4) };
+    debug_assert_eq!(S, bitlen(2 * eta.value()));
     let (rho, big_k, tr) = seeds;
     out.rho = *rho;
     out.key = *big_k;
@@ -393,7 +374,7 @@ pub(crate) fn sk_encode<const K: usize, const L: usize, const S: usize>(
     for (dst, row) in out.s2.iter_mut().zip(&s2.v) {
         bit_pack(row, eta, S, dst.as_flattened_mut());
     }
-    let (t0_b, t0_bits) = sk_t0_packing();
+    let (t0_b, t0_bits) = T0_PACKING;
     for (dst, row) in out.t0.iter_mut().zip(&t0.v) {
         bit_pack(row, t0_b, t0_bits, dst.as_flattened_mut());
     }
@@ -472,6 +453,18 @@ mod tests {
         assert_eq!(bitlen(256), 9);
     }
 
+    /// Runs `pack` over a zeroed and a 0xFF-filled buffer of `len` bytes
+    /// and checks they come out equal: sign reuses its buffer across
+    /// rejection retries, so the packers must overwrite every byte.
+    fn pack_overwrites(pack: impl Fn(&mut [u8]), len: usize) -> Vec<u8> {
+        let mut clean = vec![0u8; len];
+        let mut dirty = vec![0xFFu8; len];
+        pack(&mut clean);
+        pack(&mut dirty);
+        assert_eq!(clean, dirty);
+        clean
+    }
+
     #[test]
     fn simple_bit_pack_unpack_roundtrip() {
         let mut p = Poly::<u32>::zero();
@@ -479,8 +472,7 @@ mod tests {
         for j in 0..N {
             p.coeffs[j] = (j as u32) & max;
         }
-        let mut buf = [0u8; 32 * W1_BITS];
-        simple_bit_pack(&p, W1_BITS, &mut buf);
+        let buf = pack_overwrites(|out| simple_bit_pack(&p, W1_BITS, out), 32 * W1_BITS);
         let q = simple_bit_unpack(&buf, W1_BITS).unwrap();
         assert_eq!(q, p);
     }
@@ -494,8 +486,7 @@ mod tests {
             let s = (j as i32 % (2 * eta as i32 + 1)) - eta as i32;
             p.coeffs[j] = from_signed(s, Q);
         }
-        let mut buf = vec![0u8; 32 * c_bits];
-        bit_pack(&p, eta, c_bits, &mut buf);
+        let buf = pack_overwrites(|out| bit_pack(&p, eta, c_bits, out), 32 * c_bits);
         let q = bit_unpack(&buf, eta, c_bits).unwrap();
         assert_eq!(q, p);
     }
@@ -516,8 +507,7 @@ mod tests {
             let s = r as i32 - a as i32;
             p.coeffs[j] = from_signed(s, Q);
         }
-        let mut buf = vec![0u8; 32 * c_bits];
-        bit_pack(&p, b, c_bits, &mut buf);
+        let buf = pack_overwrites(|out| bit_pack(&p, b, c_bits, out), 32 * c_bits);
         let q = bit_unpack(&buf, b, c_bits).unwrap();
         assert_eq!(q, p);
     }
