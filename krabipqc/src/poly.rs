@@ -22,6 +22,10 @@ use crate::params::N;
 /// `T` is the storage type of one coefficient. For the FIPS 203 / 204
 /// moduli (`q ≤ 2^23`) `T = u32` is the natural choice. The arithmetic
 /// methods on `Poly<u32>` take the per-call `modulus` as the scheme's `q`.
+/// One polynomial packed at `D` bits per coefficient: 32 groups of eight
+/// coefficients, `D` bytes each.
+pub(crate) type PolyBytes<const D: usize> = [[u8; D]; 32];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Poly<T> {
     pub coeffs: [T; N],

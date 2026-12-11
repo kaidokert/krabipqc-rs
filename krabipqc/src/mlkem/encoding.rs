@@ -18,9 +18,7 @@ use crate::polyvec::PolyVec;
 
 const Q_VAL: u32 = Q;
 
-/// One polynomial packed at `D` bits per coefficient: 32 groups of eight
-/// coefficients, `D` bytes each.
-pub(crate) type PolyBytes<const D: usize> = [[u8; D]; 32];
+pub(crate) use crate::poly::PolyBytes;
 
 /// Compress_d (Alg 4): map x ∈ Z_q to a d-bit integer via
 /// `round((2^d / q) * x)`. u32 so the const-divisor lowers to

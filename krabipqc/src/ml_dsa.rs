@@ -9,16 +9,17 @@
 //! not yet constant-time, so the Ct path is a partial guarantee.
 
 macro_rules! per_set {
-    ($mod:ident, $params:ident, $k:literal, $l:literal, $doc:expr) => {
+    ($mod:ident, $params:ident, $k:literal, $l:literal, $s:literal, $doc:expr) => {
         #[doc = $doc]
         pub mod $mod {
             use const_num_traits::{Ct, Nct};
 
+            #[cfg(feature = "acvp")]
+            use crate::EncodeError;
             use crate::internal;
             use crate::params::$params;
             use crate::{
-                DomainSeparator, EncodeError, KeyGenSeed, MessageError, PreHash, RandError,
-                SignError, SigningRandomness,
+                DomainSeparator, KeyGenSeed, MessageError, PreHash, SignError, SigningRandomness,
             };
 
             pub const PK_BYTES: usize = $params.pk_bytes;
@@ -28,13 +29,16 @@ macro_rules! per_set {
             /// Deterministic ML-DSA KeyGen (FIPS 204 §6 Alg 1). Takes
             /// the 32-byte seed `ξ` as a [`KeyGenSeed`]; returns `(pk, sk)`.
             /// Use [`keygen`] when the seed should come from an RNG.
-            pub fn keygen_from_seed(
-                xi: &KeyGenSeed,
-            ) -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), EncodeError> {
+            pub fn keygen_from_seed(xi: &KeyGenSeed) -> ([u8; PK_BYTES], [u8; SK_BYTES]) {
                 let mut pk = [0u8; PK_BYTES];
                 let mut sk = [0u8; SK_BYTES];
-                internal::keygen_internal_impl::<$k, $l, Ct>(&$params, &xi.0, &mut pk, &mut sk)?;
-                Ok((pk, sk))
+                internal::keygen_internal_impl::<$k, $l, $s, Ct>(
+                    &$params,
+                    &xi.0,
+                    zerocopy::transmute_mut!(&mut pk),
+                    zerocopy::transmute_mut!(&mut sk),
+                );
+                (pk, sk)
             }
 
             /// Low-level ML-DSA Sign (FIPS 204 §6 Alg 2). Takes the
@@ -164,10 +168,10 @@ macro_rules! per_set {
             /// from `rng`; returns `(pk, sk)`.
             pub fn keygen<R: rand_core::TryCryptoRng + ?Sized>(
                 rng: &mut R,
-            ) -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), RandError<R::Error>> {
+            ) -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), R::Error> {
                 let mut xi = zeroize::Zeroizing::new(KeyGenSeed([0u8; 32]));
-                rng.try_fill_bytes(&mut xi.0).map_err(RandError::Rng)?;
-                Ok(keygen_from_seed(&xi)?)
+                rng.try_fill_bytes(&mut xi.0)?;
+                Ok(keygen_from_seed(&xi))
             }
 
             /// RNG-driven pure ML-DSA Sign. Draws the 32-byte `rnd`
@@ -232,7 +236,7 @@ macro_rules! per_set {
 
                 #[test]
                 fn hash_sign_verify_sha256() {
-                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32])).unwrap();
+                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32]));
                     let ph = PreHash::sha256(&[0x11u8; 32]);
                     let sig = hash_sign(&sk, ph, b"ctx", &SigningRandomness([0xC3u8; 32])).unwrap();
                     assert!(hash_verify(&pk, ph, b"ctx", &sig));
@@ -242,7 +246,7 @@ macro_rules! per_set {
 
                 #[test]
                 fn hash_sign_verify_sha512() {
-                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x55u8; 32])).unwrap();
+                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x55u8; 32]));
                     let ph = PreHash::sha512(&[0x77u8; 64]);
                     let sig = hash_sign(&sk, ph, b"", &SigningRandomness([0xC3u8; 32])).unwrap();
                     assert!(hash_verify(&pk, ph, b"", &sig));
@@ -250,14 +254,14 @@ macro_rules! per_set {
 
                 #[test]
                 fn sign_random_roundtrip() {
-                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32])).unwrap();
+                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32]));
                     let sig = sign_random(&sk, b"msg", b"", &mut FixedRng(0x77)).unwrap();
                     assert!(verify(&pk, b"msg", b"", &sig));
                 }
 
                 #[test]
                 fn hash_sign_random_roundtrip() {
-                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32])).unwrap();
+                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32]));
                     let ph = PreHash::sha256(&[0xABu8; 32]);
                     let sig = hash_sign_random(&sk, ph, b"", &mut FixedRng(0x77)).unwrap();
                     assert!(hash_verify(&pk, ph, b"", &sig));
@@ -265,7 +269,7 @@ macro_rules! per_set {
 
                 #[test]
                 fn ctx_too_long_rejected() {
-                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32])).unwrap();
+                    let (pk, sk) = keygen_from_seed(&KeyGenSeed([0x42u8; 32]));
                     let long = [0u8; 256];
                     let ph = PreHash::sha256(&[0u8; 32]);
                     let rnd = SigningRandomness([0u8; 32]);
@@ -298,6 +302,7 @@ per_set!(
     ML_DSA_44,
     4,
     4,
+    3,
     "ML-DSA-44 (FIPS 204, parameter set 1): K=4, L=4, η=2, τ=39, λ=128.\n\nPublic key: 1312 B. Signature: 2420 B."
 );
 per_set!(
@@ -305,6 +310,7 @@ per_set!(
     ML_DSA_65,
     6,
     5,
+    4,
     "ML-DSA-65 (FIPS 204, parameter set 2): K=6, L=5, η=4, τ=49, λ=192.\n\nPublic key: 1952 B. Signature: 3309 B."
 );
 per_set!(
@@ -312,5 +318,6 @@ per_set!(
     ML_DSA_87,
     8,
     7,
+    3,
     "ML-DSA-87 (FIPS 204, parameter set 3): K=8, L=7, η=2, τ=60, λ=256.\n\nPublic key: 2592 B. Signature: 4627 B."
 );
