@@ -302,11 +302,9 @@ impl<'a> SkSecretReader<'a> {
     }
 }
 
-/// A signature's hint, accepted by FIPS 204 `HintBitUnpack` (Alg 21).
-/// Holds the `omega` position bytes and the `K` cumulative row ends;
-/// [`HintRows::rows`] splits the positions by those ends, which
-/// [`HintRows::parse`] has already checked, so no count read from the
-/// signature can make a split fail.
+/// A signature's hint, accepted by FIPS 204 `HintBitUnpack` (Alg 21): the
+/// `omega` position bytes and the `K` cumulative row ends, both checked by
+/// [`HintRows::parse`] before [`HintRows::rows`] splits by them.
 pub(crate) struct HintRows<'a, const K: usize> {
     positions: &'a [u8],
     ends: &'a [u8; K],
@@ -314,8 +312,9 @@ pub(crate) struct HintRows<'a, const K: usize> {
 
 impl<'a, const K: usize> HintRows<'a, K> {
     /// `hint` is the `omega + K`-byte hint encoding: `omega` position bytes,
-    /// then each row's cumulative end index. `None` for any encoding
-    /// `HintBitUnpack` rejects: a decreasing or over-`omega` end index,
+    /// then each row's cumulative end index. `None` for a `hint` of another
+    /// length, or any encoding `HintBitUnpack` rejects: a decreasing or
+    /// over-`omega` end index,
     /// positions within a row that are not strictly increasing, or a
     /// nonzero unused position byte.
     pub(crate) fn parse(hint: &'a [u8], omega: usize) -> Option<Self> {
@@ -358,8 +357,8 @@ impl<'a, const K: usize> HintRows<'a, K> {
     }
 }
 
-/// The hint of `sig`, parsed with [`HintRows::parse`]. `None` when `sig`
-/// is too short or the hint is malformed.
+/// The hint of `sig`: every byte after `z`, parsed with [`HintRows::parse`].
+/// `None` when `sig` is too short or too long, or the hint is malformed.
 pub(crate) fn sig_hint<'a, const K: usize, const L: usize>(
     params: &Params<K, L>,
     sig: &'a [u8],
