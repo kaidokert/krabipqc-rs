@@ -16,12 +16,12 @@ use crate::field_ext::FieldExt;
 use crate::hashing::{sha3_256, sha3_512, shake256};
 use crate::mlkem::encoding::ek_modulus_check;
 use crate::mlkem::layout::{Ciphertext, DecapsKey, EncapsKey, Halves};
-use crate::mlkem::params::{Params, SS_BYTES};
+use crate::mlkem::params::{Eta, Params, SS_BYTES};
 use crate::mlkem::pke;
 
 /// ML-KEM.KeyGen_internal (Alg 16), generic over personality `P`.
-pub(crate) fn keygen_internal_impl<const K: usize, const DU: usize, const DV: usize, P>(
-    params: &Params<K, DU, DV>,
+pub(crate) fn keygen_internal_impl<const K: usize, P>(
+    eta1: Eta,
     d: &[u8; 32],
     z: &[u8; 32],
     ek_out: &mut EncapsKey<K>,
@@ -29,11 +29,19 @@ pub(crate) fn keygen_internal_impl<const K: usize, const DU: usize, const DV: us
 ) where
     P: Personality + FieldExt<P>,
 {
-    pke::keygen_impl::<K, P>(params.eta1, d, ek_out, &mut dk_out.s_hat);
+    pke::keygen_impl::<K, P>(eta1, d, ek_out, &mut dk_out.s_hat);
     dk_out.ek.t_hat = ek_out.t_hat;
     dk_out.ek.rho = ek_out.rho;
     dk_out.h_ek = sha3_256(&[ek_out.as_bytes()]);
     dk_out.z = *z;
+}
+
+/// FIPS 203 §7.3 input checks on an imported `dk`: the embedded `ek`
+/// passes the §7.2 modulus check and `H(ek)` matches the stored hash.
+/// Both inputs are public, so neither comparison needs to be
+/// constant-time.
+pub(crate) fn dk_check<const K: usize>(dk: &DecapsKey<K>) -> bool {
+    ek_modulus_check(&dk.ek.t_hat).is_ok() && sha3_256(&[dk.ek.as_bytes()]) == dk.h_ek
 }
 
 /// ML-KEM.Encaps_internal (Alg 17), generic over personality `P`.
@@ -65,13 +73,13 @@ pub(crate) fn encaps_checked_impl<const K: usize, const DU: usize, const DV: usi
     P: Personality + FieldExt<P>,
 {
     let h_ek = sha3_256(&[ek.as_bytes()]);
-    // (K, r) = G(m || H(ek)): both halves are secret.
+    // (K, r) = G(m || H(ek)): both halves are secret, read in place from
+    // g_out, which is wiped on return.
     let g_out = Zeroizing::new(sha3_512(&[m, &h_ek]));
-    let g_halves: &Halves = zerocopy::transmute_ref!(&*g_out);
-    *ss_out = g_halves.a;
-    let r = Zeroizing::new(g_halves.b);
+    let Halves { a: k, b: r } = zerocopy::transmute_ref!(&*g_out);
+    *ss_out = *k;
 
-    pke::encrypt_impl::<K, DU, DV, P>(params, ek, m, &r, ct_out);
+    pke::encrypt_impl::<K, DU, DV, P>(params, ek, m, r, ct_out);
 }
 
 /// ML-KEM.Decaps_internal (Alg 18), generic over personality `P`.
@@ -93,9 +101,10 @@ pub(crate) fn decaps_internal_impl<const K: usize, const DU: usize, const DV: us
     pke::decrypt_impl::<K, DU, DV, P>(&dk.s_hat, ct, &mut m_prime);
 
     let g_out = Zeroizing::new(sha3_512(&[&*m_prime, &dk.h_ek]));
-    let g_halves: &Halves = zerocopy::transmute_ref!(&*g_out);
-    let k_prime = Zeroizing::new(g_halves.a);
-    let r_prime = Zeroizing::new(g_halves.b);
+    let Halves {
+        a: k_prime,
+        b: r_prime,
+    } = zerocopy::transmute_ref!(&*g_out);
 
     let mut k_bar = Zeroizing::new([0u8; 32]);
     shake256(&[&dk.z, ct.as_bytes()], &mut *k_bar);
@@ -104,7 +113,7 @@ pub(crate) fn decaps_internal_impl<const K: usize, const DU: usize, const DV: us
     // a one-polynomial scratch buffer and XORs it against ct, accumulating a
     // single diff byte. Avoids buffering the full re-encrypted ciphertext
     // (up to 1568 bytes).
-    let eq = pke::encrypt_compare_impl::<K, DU, DV, P>(params, &dk.ek, &m_prime, &r_prime, ct);
+    let eq = pke::encrypt_compare_impl::<K, DU, DV, P>(params, &dk.ek, &m_prime, r_prime, ct);
     // Through `Choice`, which `subtle` keeps opaque to the optimizer. LLVM
     // saw that the bare 0x00/0xFF mask picks one of two buffers and loaded
     // from a secret-selected address instead of masking the bytes.
@@ -138,7 +147,7 @@ mod tests {
             ek: EncapsKey::new_zeroed(),
             dk: DecapsKey::new_zeroed(),
         };
-        keygen_internal_impl::<K, DU, DV, P>(params, d, z, &mut keys.ek, &mut keys.dk);
+        keygen_internal_impl::<K, P>(params.eta1, d, z, &mut keys.ek, &mut keys.dk);
         keys
     }
 

@@ -47,18 +47,17 @@ pub(crate) fn keygen_impl<const K: usize, P>(
     P: Personality + FieldExt<P>,
 {
     // sigma seeds CBD sampling and t_hat carries Mont-form secret-mixed
-    // values during construction — all wrapped in Zeroizing.
+    // values during construction — all wrapped in Zeroizing. rho and sigma
+    // are read in place from g, which is wiped on return.
     let g: Zeroizing<[u8; 64]> = Zeroizing::new(sha3_512(&[d, &[K as u8]]));
-    let g_halves: &Halves = zerocopy::transmute_ref!(&*g);
-    let rho = g_halves.a;
-    let sigma = Zeroizing::new(g_halves.b);
+    let Halves { a: rho, b: sigma } = zerocopy::transmute_ref!(&*g);
 
-    let a_hat = expand_a::<K>(&rho);
+    let a_hat = expand_a::<K>(rho);
     // Sampled straight into Zeroizing slots, so no unwiped copy of the
     // secret is left on the stack; NTT then works on them in place.
     let mut s_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(PolyVec::zero());
     let mut e_hat: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(PolyVec::zero());
-    sample_se::<K>(&sigma, eta1, &mut s_hat, &mut e_hat);
+    sample_se::<K>(sigma, eta1, &mut s_hat, &mut e_hat);
     for i in 0..K {
         ntt::ntt::<P>(&mut s_hat.v[i]);
         ntt::ntt::<P>(&mut e_hat.v[i]);
@@ -75,7 +74,7 @@ pub(crate) fn keygen_impl<const K: usize, P>(
 
     let t_hat_canon: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(polyvec_from_mont::<K, P>(&t_hat));
     byte_encode_vec(&t_hat_canon, &mut ek_out.t_hat);
-    ek_out.rho = rho;
+    ek_out.rho = *rho;
 
     let s_hat_canon: Zeroizing<PolyVec<u32, K>> = Zeroizing::new(polyvec_from_mont::<K, P>(&s_hat));
     byte_encode_vec(&s_hat_canon, s_hat_out);

@@ -71,9 +71,12 @@ pub trait MlKemParams:
     fn kem_decaps(dk: &Array<u8, Self::DkSize>, ct: &Array<u8, Self::CtSize>) -> Array<u8, U32>;
     #[doc(hidden)]
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey>;
+    /// FIPS 203 §7.3 input checks on an imported `dk`.
+    #[doc(hidden)]
+    fn kem_dk_validate(dk: &Array<u8, Self::DkSize>) -> Result<(), kem::InvalidKey>;
     /// The `ek` embedded in `dk`.
     #[doc(hidden)]
-    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize>;
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> &Array<u8, Self::EkSize>;
 }
 
 /// Sealed trait implemented by the ML-DSA parameter-set marker types
@@ -170,8 +173,15 @@ impl MlKemParams for MlKem512 {
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
         crate::ml_kem_512::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
-        Array::from(*crate::ml_kem_512::ek_of(dk.as_ref()))
+    fn kem_dk_validate(dk: &Array<u8, Self::DkSize>) -> Result<(), kem::InvalidKey> {
+        if crate::ml_kem_512::dk_check(dk.as_ref()) {
+            Ok(())
+        } else {
+            Err(kem::InvalidKey)
+        }
+    }
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> &Array<u8, Self::EkSize> {
+        Array::cast_from_core(crate::ml_kem_512::ek_of(dk.as_ref()))
     }
 }
 
@@ -200,8 +210,15 @@ impl MlKemParams for MlKem768 {
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
         crate::ml_kem_768::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
-        Array::from(*crate::ml_kem_768::ek_of(dk.as_ref()))
+    fn kem_dk_validate(dk: &Array<u8, Self::DkSize>) -> Result<(), kem::InvalidKey> {
+        if crate::ml_kem_768::dk_check(dk.as_ref()) {
+            Ok(())
+        } else {
+            Err(kem::InvalidKey)
+        }
+    }
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> &Array<u8, Self::EkSize> {
+        Array::cast_from_core(crate::ml_kem_768::ek_of(dk.as_ref()))
     }
 }
 
@@ -230,8 +247,15 @@ impl MlKemParams for MlKem1024 {
     fn kem_ek_validate(ek: &Array<u8, Self::EkSize>) -> Result<(), kem::InvalidKey> {
         crate::ml_kem_1024::ek_check(ek.as_ref()).map_err(|_| kem::InvalidKey)
     }
-    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> Array<u8, Self::EkSize> {
-        Array::from(*crate::ml_kem_1024::ek_of(dk.as_ref()))
+    fn kem_dk_validate(dk: &Array<u8, Self::DkSize>) -> Result<(), kem::InvalidKey> {
+        if crate::ml_kem_1024::dk_check(dk.as_ref()) {
+            Ok(())
+        } else {
+            Err(kem::InvalidKey)
+        }
+    }
+    fn kem_ek_of_dk(dk: &Array<u8, Self::DkSize>) -> &Array<u8, Self::EkSize> {
+        Array::cast_from_core(crate::ml_kem_1024::ek_of(dk.as_ref()))
     }
 }
 
@@ -471,13 +495,17 @@ impl<P: MlKemParams> KeySizeUser for Dk<P> {
     type KeySize = P::DkSize;
 }
 
-// Symmetric with `Ek::TryKeyInit`: peer-supplied dk bytes embed an ek
-// that must satisfy the FIPS 203 §7.2 modulus check, else
-// `encapsulation_key()` would silently hand out a non-canonical Ek.
+// Imported dk bytes go through the FIPS 203 §7.3 input checks: the
+// embedded ek must pass the §7.2 modulus check, else
+// `encapsulation_key()` would hand out a non-canonical Ek, and its hash
+// must match the stored H(ek), else every decaps would take the
+// implicit-rejection path.
 impl<P: MlKemParams> TryKeyInit for Dk<P> {
     fn new(key: &Array<u8, P::DkSize>) -> Result<Self, kem::InvalidKey> {
-        let ek_bytes = P::kem_ek_of_dk(key);
-        let ek = <Ek<P> as TryKeyInit>::new(&ek_bytes)?;
+        P::kem_dk_validate(key)?;
+        let ek = Ek {
+            ek: P::kem_ek_of_dk(key).clone(),
+        };
         Ok(Self {
             sk: Zeroizing::new(key.clone()),
             ek,
@@ -703,33 +731,47 @@ mod tests {
         verifier.verify(msg, &sig).expect("verify should pass");
     }
 
-    /// Non-canonical ek (first t_hat coefficient forged to 0xFFF > q)
-    /// must be rejected at TryKeyInit so the infallible Encapsulate
-    /// trait can't be reached with an invalid key.
-    #[test]
-    fn mlkem512_trykeyinit_rejects_non_canonical_ek() {
-        let mut rng = FixedRng(0x42);
-        let dk = Dk::<MlKem512>::try_generate_from_rng(&mut rng).unwrap();
-        let mut bytes: Array<u8, sizes::U800> = dk.ek.ek;
-        // Pack the first 12-bit coefficient as 0xFFF (4095, > q = 3329).
-        bytes[0] = 0xFF;
-        bytes[1] = (bytes[1] & 0xF0) | 0x0F;
-        assert!(<Ek<MlKem512> as TryKeyInit>::new(&bytes).is_err());
+    /// Forges the first 12-bit t_hat coefficient of the ek at `off` to
+    /// 0xFFF (4095 > q = 3329).
+    fn forge_coeff(bytes: &mut [u8], off: usize) {
+        bytes[off] = 0xFF;
+        bytes[off + 1] = (bytes[off + 1] & 0xF0) | 0x0F;
     }
 
-    /// Symmetric with the Ek test: a Dk byte blob with a non-canonical
-    /// embedded ek must be rejected at TryKeyInit.
+    /// TryKeyInit rejects a non-canonical ek, so the infallible
+    /// Encapsulate can't be reached with one; for a dk it also rejects a
+    /// non-canonical embedded ek and a stored H(ek) that does not match.
+    /// The embedded ek starts after the K s_hat rows of 384 bytes.
+    fn trykeyinit_rejects<P: MlKemParams>(k: usize, seed: u8) {
+        let dk = Dk::<P>::try_generate_from_rng(&mut FixedRng(seed)).unwrap();
+
+        let mut ek = dk.ek.ek.clone();
+        forge_coeff(&mut ek, 0);
+        assert!(<Ek<P> as TryKeyInit>::new(&ek).is_err());
+
+        let mut sk = (*dk.sk).clone();
+        forge_coeff(&mut sk, 384 * k);
+        assert!(<Dk<P> as TryKeyInit>::new(&sk).is_err());
+
+        let mut sk = (*dk.sk).clone();
+        let h_ek = sk.len() - 64;
+        sk[h_ek] ^= 1;
+        assert!(<Dk<P> as TryKeyInit>::new(&sk).is_err());
+    }
+
     #[test]
-    fn mlkem512_trykeyinit_dk_rejects_non_canonical_embedded_ek() {
-        let mut rng = FixedRng(0x42);
-        let dk_good = Dk::<MlKem512>::try_generate_from_rng(&mut rng).unwrap();
-        let mut bytes: Array<u8, sizes::U1632> = *dk_good.sk;
-        // The embedded ek follows s_hat (2 rows of 384 bytes); its first
-        // 12-bit coefficient sits at bytes 768..770.
-        let ek_off = 768;
-        bytes[ek_off] = 0xFF;
-        bytes[ek_off + 1] = (bytes[ek_off + 1] & 0xF0) | 0x0F;
-        assert!(<Dk<MlKem512> as TryKeyInit>::new(&bytes).is_err());
+    fn mlkem512_trykeyinit_rejects() {
+        trykeyinit_rejects::<MlKem512>(2, 0x42);
+    }
+
+    #[test]
+    fn mlkem768_trykeyinit_rejects() {
+        trykeyinit_rejects::<MlKem768>(3, 0x43);
+    }
+
+    #[test]
+    fn mlkem1024_trykeyinit_rejects() {
+        trykeyinit_rejects::<MlKem1024>(4, 0x44);
     }
 
     /// Success path of TryKeyInit for Dk, Ek::to_bytes, and Dk::Debug.

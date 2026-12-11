@@ -27,7 +27,7 @@
 //! the rest of the code is identical.
 //!
 //! For ML-KEM use [`Dk<MlKem512>`][`Dk`] / [`Ek<MlKem512>`][`Ek`] via the
-//! [`kem`] trait family (`Generate`, `Encapsulate`, `TryDecapsulate`).
+//! [`kem`] trait family (`Generate`, `Encapsulate`, `Decapsulate`).
 //!
 //! For protocols that pre-hash the message (TLS 1.3 CertificateVerify
 //! per `draft-ietf-tls-mldsa`), use `hash_sign` / `hash_verify` on the

@@ -36,8 +36,8 @@ macro_rules! per_set {
             ) -> ([u8; EK_BYTES], [u8; DK_BYTES]) {
                 let mut ek = [0u8; EK_BYTES];
                 let mut dk = [0u8; DK_BYTES];
-                kem::keygen_internal_impl::<$k, $du, $dv, Ct>(
-                    &$params,
+                kem::keygen_internal_impl::<$k, Ct>(
+                    $params.eta1,
                     d,
                     z,
                     zerocopy::transmute_mut!(&mut ek),
@@ -92,6 +92,11 @@ macro_rules! per_set {
             pub(crate) fn ek_check(ek: &[u8; EK_BYTES]) -> Result<(), EncodeError> {
                 let ek: &crate::mlkem::layout::EncapsKey<$k> = zerocopy::transmute_ref!(ek);
                 crate::mlkem::encoding::ek_modulus_check(&ek.t_hat)
+            }
+
+            /// FIPS 203 §7.3 input checks on an imported `dk`.
+            pub(crate) fn dk_check(dk: &[u8; DK_BYTES]) -> bool {
+                kem::dk_check::<$k>(zerocopy::transmute_ref!(dk))
             }
 
             /// The `ek` embedded in `dk`.
@@ -214,5 +219,33 @@ mod tests {
         let (ss_enc, ct) = ml_kem_512::encaps(&ek, &mut rng).unwrap();
         let ss_dec = ml_kem_512::decaps(&dk, &ct);
         assert_eq!(ss_enc, ss_dec);
+    }
+
+    /// The public encaps rejects an ek that fails the FIPS 203 §7.2
+    /// modulus check: first t_hat coefficient forged to 0xFFF (> q).
+    #[test]
+    fn encaps_rejects_non_canonical_ek() {
+        fn forge(ek: &mut [u8]) {
+            ek[0] = 0xFF;
+            ek[1] = (ek[1] & 0xF0) | 0x0F;
+        }
+        let (mut ek, _) = ml_kem_512::keygen_from_seed(&[1; 32], &[2; 32]);
+        forge(&mut ek);
+        assert_eq!(
+            ml_kem_512::encaps_from_seed(&ek, &[3; 32]),
+            Err(crate::EncodeError::NotCanonical)
+        );
+        let (mut ek, _) = ml_kem_768::keygen_from_seed(&[1; 32], &[2; 32]);
+        forge(&mut ek);
+        assert_eq!(
+            ml_kem_768::encaps_from_seed(&ek, &[3; 32]),
+            Err(crate::EncodeError::NotCanonical)
+        );
+        let (mut ek, _) = ml_kem_1024::keygen_from_seed(&[1; 32], &[2; 32]);
+        forge(&mut ek);
+        assert_eq!(
+            ml_kem_1024::encaps_from_seed(&ek, &[3; 32]),
+            Err(crate::EncodeError::NotCanonical)
+        );
     }
 }
