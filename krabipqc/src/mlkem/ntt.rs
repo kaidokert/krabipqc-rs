@@ -13,7 +13,8 @@ use modmath::basic;
 use crate::field_ext::FieldExt;
 #[cfg(test)]
 use crate::mlkem::params::ZETA;
-use crate::mlkem::params::{N, Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::mlkem::params::{Q, Q_N_PRIME, Q_R2_MOD_Q};
+use crate::ntt::{butterfly_layer, layer_zetas};
 use crate::poly::Poly;
 
 #[inline]
@@ -168,55 +169,36 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     for c in p.coeffs.iter_mut() {
         *c = reduce::<P>(*c);
     }
-    let mut zeta_idx: usize = 1;
+    // Layer with block length 2·len has `blocks` = 128 / len blocks and
+    // uses zetas[blocks..2·blocks] in order.
     let mut len: usize = 128;
+    let mut blocks: usize = 1;
     while len >= 2 {
-        let mut start = 0;
-        while start < N {
-            if let (Some(&zeta), Some(seg)) = (
-                ZETAS_MONT.get(zeta_idx),
-                p.coeffs.get_mut(start..start + 2 * len),
-            ) {
-                zeta_idx += 1;
-                // split_at_mut(len) is panic-free: seg.len() == 2*len >= len always.
-                let (lo, hi) = seg.split_at_mut(len);
-                for (a_ref, b_ref) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let a = *a_ref;
-                    let b = *b_ref;
-                    let t = mul_mont_p::<P>(zeta, b);
-                    *b_ref = sub_mont::<P>(a, t);
-                    *a_ref = add_mont::<P>(a, t);
-                }
-            }
-            start += 2 * len;
-        }
+        let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().copied();
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let t = mul_mont_p::<P>(zeta, *b);
+            *b = sub_mont::<P>(*a, t);
+            *a = add_mont::<P>(*a, t);
+        });
         len /= 2;
+        blocks *= 2;
     }
 }
 
 /// Inverse NTT (FIPS 203 Algorithm 10).
 pub fn inv_ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
-    let mut zeta_idx: usize = 127;
+    // The forward layers in reverse, each walking its zetas backwards.
     let mut len: usize = 2;
+    let mut blocks: usize = 64;
     while len <= 128 {
-        let mut start = 0;
-        while start < N {
-            if let (Some(&zeta), Some(seg)) = (
-                ZETAS_MONT.get(zeta_idx),
-                p.coeffs.get_mut(start..start + 2 * len),
-            ) {
-                zeta_idx = zeta_idx.wrapping_sub(1);
-                let (lo, hi) = seg.split_at_mut(len);
-                for (a_ref, b_ref) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let a = *a_ref;
-                    let b = *b_ref;
-                    *a_ref = add_mont::<P>(a, b);
-                    *b_ref = mul_mont_p::<P>(zeta, sub_mont::<P>(b, a));
-                }
-            }
-            start += 2 * len;
-        }
+        let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().rev().copied();
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let (x, y) = (*a, *b);
+            *a = add_mont::<P>(x, y);
+            *b = mul_mont_p::<P>(zeta, sub_mont::<P>(y, x));
+        });
         len *= 2;
+        blocks /= 2;
     }
     for c in p.coeffs.iter_mut() {
         *c = mul_mont_p::<P>(N_INV_128, *c);
@@ -316,6 +298,7 @@ pub fn mul_ntt_acc<const K: usize, P: Personality + FieldExt<P>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mlkem::params::N;
     use const_num_traits::{Ct, Nct};
 
     #[test]

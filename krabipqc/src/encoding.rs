@@ -243,6 +243,18 @@ pub(crate) struct SkSecretReader<'a> {
     t0_chunk: usize,
 }
 
+/// Row `i` of `chunk`-byte rows in `bytes`. Checked arithmetic and `get`
+/// rather than `chunks_exact`, whose zero-size assert stays reachable when
+/// the nonzero check lives in another function.
+#[cfg(feature = "lowmem")]
+fn sk_row(bytes: &[u8], chunk: usize, i: usize) -> Result<&[u8], EncodeError> {
+    let start = i.checked_mul(chunk).ok_or(EncodeError::BufferTooSmall)?;
+    let end = start
+        .checked_add(chunk)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    bytes.get(start..end).ok_or(EncodeError::BufferTooSmall)
+}
+
 #[cfg(feature = "lowmem")]
 impl<'a> SkSecretReader<'a> {
     pub(crate) fn new<const K: usize, const L: usize>(
@@ -253,8 +265,7 @@ impl<'a> SkSecretReader<'a> {
         let s_chunk = eta_bits.saturating_mul(32);
         let (t0_b, t0_bits) = sk_t0_packing();
         let t0_chunk = t0_bits.saturating_mul(32);
-        // `chunks_exact` panics on a zero chunk size; a degenerate
-        // (eta = 0) parameter set is rejected here instead.
+        // A degenerate (eta = 0) parameter set would make every row empty.
         if s_chunk == 0 || t0_chunk == 0 {
             return Err(EncodeError::BufferTooSmall);
         }
@@ -283,29 +294,17 @@ impl<'a> SkSecretReader<'a> {
     }
 
     pub(crate) fn s1_row(&self, i: usize) -> Result<Poly<u32>, EncodeError> {
-        let row = self
-            .s1
-            .chunks_exact(self.s_chunk)
-            .nth(i)
-            .ok_or(EncodeError::BufferTooSmall)?;
+        let row = sk_row(self.s1, self.s_chunk, i)?;
         bit_unpack(row, self.eta, self.eta_bits)
     }
 
     pub(crate) fn s2_row(&self, i: usize) -> Result<Poly<u32>, EncodeError> {
-        let row = self
-            .s2
-            .chunks_exact(self.s_chunk)
-            .nth(i)
-            .ok_or(EncodeError::BufferTooSmall)?;
+        let row = sk_row(self.s2, self.s_chunk, i)?;
         bit_unpack(row, self.eta, self.eta_bits)
     }
 
     pub(crate) fn t0_row(&self, i: usize) -> Result<Poly<u32>, EncodeError> {
-        let row = self
-            .t0
-            .chunks_exact(self.t0_chunk)
-            .nth(i)
-            .ok_or(EncodeError::BufferTooSmall)?;
+        let row = sk_row(self.t0, self.t0_chunk, i)?;
         bit_unpack(row, self.t0_b, self.t0_bits)
     }
 }

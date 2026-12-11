@@ -132,6 +132,8 @@ struct Target {
 ///   FO re-encryption compare, which XOR-ORs a fixed 320-byte row into an
 ///   accumulator and never branches on it;
 /// - the flag of the unrolled K = 2 outer loops (1 on entry, then 0);
+/// - in `ntt`/`inv_ntt`, the per-layer check that the zeta slice is in
+///   range and the length guard of each `split_at_mut_checked` block split;
 /// - in `sample_cbd_into`, the match on the public η that picks the
 ///   sampler, and each sampler's fixed group and coefficient loops;
 /// - in `pack_bits`/`unpack_bits`, the coefficient count, the pending-bit
@@ -157,7 +159,7 @@ const TARGETS: &[Target] = &[
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 3, 6, 6, 5, 10, 7, 4, 1, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 3, 7, 7, 5, 10, 7, 4, 1, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
         z: &[0, 17, 2, 13, 13, 8, 1, 10, 3, 2, 5, 5, 5, 8, 5, 4, 1, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
@@ -165,7 +167,7 @@ const TARGETS: &[Target] = &[
         priority: 1,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 3, 6, 6, 5, 10, 7, 4, 1, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
+        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 3, 7, 7, 5, 10, 7, 4, 1, 6, 2, 0, 9, 0, 11, 1, 0, 2, 2],
         z: &[0, 17, 2, 13, 13, 8, 1, 10, 3, 2, 5, 5, 5, 8, 5, 4, 1, 0, 0, 0, 10, 0, 12, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 2, 2],
     },
     Target {
@@ -173,24 +175,24 @@ const TARGETS: &[Target] = &[
         priority: 2,
         forbidden: mnemonics::THUMB_FORBIDDEN,
         allowed_cmov: mnemonics::THUMB_ALLOWED,
-        s: &[0, 45, 2, 12, 12, 3, 2, 5, 3, 4, 10, 10, 14, 20, 9, 7, 1, 6, 2, 0, 13, 2, 11, 2, 0, 2, 2],
-        z: &[0, 23, 2, 13, 13, 8, 1, 10, 3, 3, 6, 6, 13, 16, 7, 5, 1, 0, 0, 0, 14, 2, 12, 2, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 0, 0, 1, 1, 1, 2, 2],
+        s: &[0, 45, 2, 12, 12, 3, 2, 5, 3, 4, 12, 10, 14, 20, 9, 7, 1, 6, 2, 0, 13, 2, 11, 2, 0, 2, 2],
+        z: &[0, 23, 2, 13, 13, 8, 1, 10, 3, 3, 7, 5, 13, 16, 7, 5, 1, 0, 0, 0, 14, 2, 12, 2, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 2, 1, 1, 0, 0, 3, 2, 0, 0, 0, 0, 1, 1, 1, 2, 2],
     },
     Target {
         triple: "riscv32imc-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 4, 8, 8, 7, 14, 7, 5, 1, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
-        z: &[0, 32, 3, 17, 17, 8, 2, 10, 4, 4, 8, 8, 8, 12, 6, 5, 2, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
+        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 4, 9, 8, 7, 14, 7, 5, 1, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[0, 32, 3, 17, 17, 8, 2, 10, 4, 4, 9, 8, 8, 12, 6, 5, 2, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
     Target {
         triple: "riscv32imac-unknown-none-elf",
         priority: 3,
         forbidden: mnemonics::RISCV_FORBIDDEN,
         allowed_cmov: &[],
-        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 4, 8, 8, 7, 14, 7, 5, 1, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
-        z: &[0, 32, 3, 17, 17, 8, 2, 10, 4, 4, 8, 8, 8, 12, 6, 5, 2, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
+        s: &[0, 39, 2, 12, 12, 3, 2, 5, 3, 4, 9, 8, 7, 14, 7, 5, 1, 6, 2, 0, 11, 2, 11, 2, 0, 2, 2],
+        z: &[0, 32, 3, 17, 17, 8, 2, 10, 4, 4, 9, 8, 8, 12, 6, 5, 2, 0, 0, 0, 20, 2, 16, 1, 0, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2, 4, 2, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 1, 1, 3, 2],
     },
 ];
 

@@ -14,6 +14,42 @@ use crate::sb::sb_sub;
 #[cfg(test)]
 use modmath::basic;
 
+/// One NTT layer: splits `coeffs` into blocks of `2 * len` and applies
+/// `butterfly(zeta, a, b)` to each pair `(j, j + len)` of a block, with the
+/// next zeta per block. Shared by the ML-DSA and ML-KEM transforms.
+///
+/// Blocks are cut with `split_at_mut_checked` rather than indexed, so no
+/// bounds-check panic is reachable; for the power-of-two lengths both
+/// transforms pass, every split succeeds.
+#[inline(always)]
+pub(crate) fn butterfly_layer(
+    coeffs: &mut [u32],
+    len: usize,
+    zetas: impl Iterator<Item = u32>,
+    mut butterfly: impl FnMut(u32, &mut u32, &mut u32),
+) {
+    let mut rest = coeffs;
+    for zeta in zetas {
+        let Some((block, tail)) = core::mem::take(&mut rest).split_at_mut_checked(2 * len) else {
+            return;
+        };
+        let Some((lo, hi)) = block.split_at_mut_checked(len) else {
+            return;
+        };
+        for (a, b) in lo.iter_mut().zip(hi) {
+            butterfly(zeta, a, b);
+        }
+        rest = tail;
+    }
+}
+
+/// The zetas of the layer with `blocks` blocks: `zetas[blocks..2·blocks]`.
+/// Empty for an out-of-range `blocks`, which the transforms never pass.
+#[inline(always)]
+pub(crate) fn layer_zetas(zetas: &[u32], blocks: usize) -> &[u32] {
+    zetas.get(blocks..2 * blocks).unwrap_or(&[])
+}
+
 #[inline]
 fn reduce<P: FieldExt<P> + Personality>(x: u32) -> u32 {
     <P as FieldExt<P>>::reduce(x, Q, Q_N_PRIME, Q_R2_MOD_Q)
@@ -137,23 +173,19 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
     for c in p.coeffs.iter_mut() {
         *c = reduce::<P>(*c);
     }
-    let mut k: usize = 0;
+    // Layer with block length 2·len has `blocks` = 128 / len blocks and
+    // uses zetas[blocks..2·blocks] in order.
     let mut len: usize = 128;
+    let mut blocks: usize = 1;
     while len >= 1 {
-        let mut start = 0;
-        while start < N {
-            k += 1;
-            let zeta = ZETAS_MONT[k];
-            for j in start..start + len {
-                let a = p.coeffs[j];
-                let b = p.coeffs[j + len];
-                let t = mul_mont::<P>(zeta, b);
-                p.coeffs[j + len] = sub_mont::<P>(a, t);
-                p.coeffs[j] = add_mont::<P>(a, t);
-            }
-            start += 2 * len;
-        }
+        let zetas = layer_zetas(&ZETAS_MONT, blocks).iter().copied();
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let t = mul_mont::<P>(zeta, *b);
+            *b = sub_mont::<P>(*a, t);
+            *a = add_mont::<P>(*a, t);
+        });
         len /= 2;
+        blocks *= 2;
     }
 }
 
@@ -164,22 +196,21 @@ pub fn ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
 /// strip into one REDC: `wide::mul(N_INV_canon, c_mont) / R = N_INV · c`
 /// in canonical form.
 pub fn inv_ntt<P: Personality + FieldExt<P>>(p: &mut Poly<u32>) {
-    let mut k: usize = 256;
+    // The forward layers in reverse, each walking its zetas backwards.
     let mut len: usize = 1;
+    let mut blocks: usize = N / 2;
     while len < N {
-        let mut start = 0;
-        while start < N {
-            k -= 1;
-            let zeta = sb_sub(0, ZETAS_MONT[k], Q);
-            for j in start..start + len {
-                let a = p.coeffs[j];
-                let b = p.coeffs[j + len];
-                p.coeffs[j] = add_mont::<P>(a, b);
-                p.coeffs[j + len] = mul_mont::<P>(zeta, sub_mont::<P>(a, b));
-            }
-            start += 2 * len;
-        }
+        let zetas = layer_zetas(&ZETAS_MONT, blocks)
+            .iter()
+            .rev()
+            .map(|&z| sb_sub(0, z, Q));
+        butterfly_layer(&mut p.coeffs, len, zetas, |zeta, a, b| {
+            let (x, y) = (*a, *b);
+            *a = add_mont::<P>(x, y);
+            *b = mul_mont::<P>(zeta, sub_mont::<P>(x, y));
+        });
         len *= 2;
+        blocks /= 2;
     }
     for c in p.coeffs.iter_mut() {
         *c = mul_mont::<P>(N_INV, *c);
