@@ -121,11 +121,11 @@ jobs:
         working-directory: krabipqc/ct-verify
         run: cargo run --release -p ct-driver -- --target ${{ matrix.target }}
 
-  # Linker-DCE panic-free audit: cross-build the ML-KEM keygen/encaps/decaps
-  # and ML-DSA keygen/sign/verify paths as a staticlib and assert llvm-nm
-  # finds no core::panicking machinery. Hashing is stubbed: the sha3/shake/keccak
-  # crates keep panic sites at "z", so this covers krabipqc's own code.
-  # `lowmem` swaps in a different sign path.
+  # Linker-DCE panic-free audit: cross-build every public krabipqc entry
+  # point as a staticlib and assert llvm-nm finds no core::panicking
+  # machinery. Hashing is stubbed: the sha3/shake/keccak crates keep panic
+  # sites, so this covers krabipqc's own code. `lowmem` swaps in a different
+  # sign path.
   panic-audit:
     name: panic-audit (${{ matrix.target }}, opt ${{ matrix.opt }}${{ matrix.lowmem && ', lowmem' || '' }})
     runs-on: ubuntu-latest
@@ -178,3 +178,23 @@ jobs:
             --expect-negative panic_audit__neg__bounds_check \
             --expect-negative panic_audit__neg__unwrap \
             --expect-negative panic_audit__neg__expect
+
+  # Fails when a public krabipqc function has no panic-audit entry.
+  panic-audit-coverage:
+    name: panic-audit coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ct-panic-coverage-${{ hashFiles('krabipqc/ct-verify/**/Cargo.toml', 'krabipqc/Cargo.toml') }}
+          restore-keys: ct-panic-coverage-
+      - name: Audit coverage
+        working-directory: krabipqc/ct-verify
+        run: cargo test -p panic-free-audit
