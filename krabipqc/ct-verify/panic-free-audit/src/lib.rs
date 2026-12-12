@@ -1,7 +1,8 @@
-//! Linker-DCE audit for the krabipqc ML-KEM keygen, encaps and decaps and
-//! ML-DSA seeded and RNG-driven keygen, sign, verify and HashML-DSA sign
-//! and verify paths, and ML-DSA keygen and verify through the RustCrypto
-//! `Generate` and `Verifier` APIs.
+//! Linker-DCE audit for every public krabipqc entry point: the per-set
+//! ML-KEM and ML-DSA facade functions (seeded, RNG-driven and `acvp`),
+//! `PreHash`, and the RustCrypto trait impls on the key and signature
+//! types. `coverage` fails the host test run when a public function has no
+//! audit entry.
 //!
 //! Each `#[no_mangle] pub extern "C"` symbol exercises one operation the
 //! way a deployed consumer would: a `Result` is handled with `if let Ok`
@@ -22,8 +23,12 @@
 
 #![cfg_attr(feature = "panic-handler", no_std)]
 
+#[cfg(test)]
+mod coverage;
+mod facade;
 #[cfg(feature = "neg-controls")]
 mod neg_controls;
+mod rustcrypto;
 
 #[cfg(feature = "panic-handler")]
 #[panic_handler]
@@ -643,8 +648,8 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_verify__87(
     unsafe { *ok_ptr = black_box(ok) }
 }
 
-/// RNG for the RNG-driven keygen entries. Its output and its success both
-/// pass through `black_box`, so keygen is not specialised to a known seed
+/// RNG for the RNG-driven entries. Its output and its success both
+/// pass through `black_box`, so no entry is specialised to a known seed
 /// and the error path stays reachable.
 struct OpaqueRng;
 
@@ -672,6 +677,27 @@ impl rand_core::TryRng for OpaqueRng {
 }
 
 impl rand_core::TryCryptoRng for OpaqueRng {}
+
+/// RNG for the RustCrypto `Encapsulate` entries, whose `CryptoRng` bound
+/// rules out a fallible RNG. Its output passes through `black_box`.
+struct InfallibleRng;
+
+impl rand_core::TryRng for InfallibleRng {
+    type Error = core::convert::Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(black_box(0))
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(black_box(0))
+    }
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        dst.fill(0);
+        black_box(dst);
+        Ok(())
+    }
+}
+
+impl rand_core::TryCryptoRng for InfallibleRng {}
 
 /// Audit: RNG-driven ML-DSA-44 KeyGen.
 ///
