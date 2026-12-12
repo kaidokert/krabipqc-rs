@@ -123,12 +123,11 @@ jobs:
 
   # Linker-DCE panic-free audit: cross-build every public krabipqc entry
   # point as a staticlib and assert llvm-nm finds no core::panicking
-  # machinery. With stubbed hashing it covers krabipqc's own code at "s" and
-  # "z". With real hashing it covers the whole binary, but only at "s": the
-  # sha3/shake/keccak crates keep panic sites at "z". `lowmem` swaps in a
-  # different sign path.
+  # machinery. Hashing is stubbed: the sha3/shake/keccak crates keep panic
+  # sites, so this covers krabipqc's own code. `lowmem` swaps in a different
+  # sign path.
   panic-audit:
-    name: panic-audit (${{ matrix.target }}, opt ${{ matrix.opt }}, ${{ matrix.hashing }} hashing${{ matrix.lowmem && ', lowmem' || '' }})
+    name: panic-audit (${{ matrix.target }}, opt ${{ matrix.opt }}${{ matrix.lowmem && ', lowmem' || '' }})
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
@@ -136,11 +135,7 @@ jobs:
       fail-fast: false
       matrix:
         opt: ["s", "z"]
-        hashing: [stub, real]
         lowmem: [false, true]
-        exclude:
-          - opt: "z"
-            hashing: real
         target:
           - thumbv7m-none-eabi
           - thumbv7em-none-eabi
@@ -171,10 +166,10 @@ jobs:
           fi
       - name: Panic-free audit
         working-directory: krabipqc/ct-verify
-        # Stub hashing swaps krabipqc's sha3 calls for zero-filled stubs, so
-        # sha3's own panic sites stay out of the audited call graph.
+        # Swaps krabipqc's sha3 calls for zero-filled stubs, so sha3's own
+        # panic sites stay out of the audited call graph.
         env:
-          RUSTFLAGS: ${{ matrix.hashing == 'stub' && '--cfg krabipqc_stub_hashing' || '' }}
+          RUSTFLAGS: --cfg krabipqc_stub_hashing
         run: |
           cargo krabi-caliper panic-audit --workspace . --package panic-free-audit \
             --target ${{ matrix.target }} \

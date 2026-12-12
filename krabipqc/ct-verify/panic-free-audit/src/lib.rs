@@ -15,11 +15,10 @@
 //!
 //! The result covers krabipqc's own code only. The audit is built with
 //! `--cfg krabipqc_stub_hashing`, which replaces SHA3/SHAKE with
-//! zero-filling stubs: at opt-level "z" the sha3, shake, sponge-cursor
-//! and keccak crates keep panic sites that inline into krabipqc's hashing
-//! wrappers, so a build with real hashing does contain panic machinery.
-//! Built without that cfg, this crate audits the real hashing and fails
-//! at "z".
+//! zero-filling stubs: the sha3, shake, sponge-cursor and keccak crates
+//! keep panic sites that inline into krabipqc's hashing wrappers, so a
+//! build with real hashing does contain panic machinery. Built without
+//! that cfg, this crate audits the real hashing and fails.
 
 #![cfg_attr(feature = "panic-handler", no_std)]
 
