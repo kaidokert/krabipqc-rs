@@ -39,29 +39,57 @@ const SEALED: &str = "sealed marker; its hidden methods run inside the key-type 
 /// The sealed traits' hidden methods, which the parameter-set markers
 /// implement. Each runs inside the RustCrypto key-type entries.
 const KEM_HIDDEN: &[&str] = &[
-    "kem_keygen",
-    "kem_encaps",
-    "kem_decaps",
-    "kem_ek_validate",
-    "kem_dk_validate",
-    "kem_ek_of_dk",
+    "MlKemParams::kem_keygen",
+    "MlKemParams::kem_encaps",
+    "MlKemParams::kem_decaps",
+    "MlKemParams::kem_ek_validate",
+    "MlKemParams::kem_dk_validate",
+    "MlKemParams::kem_ek_of_dk",
 ];
-const DSA_HIDDEN: &[&str] = &["dsa_keygen", "dsa_sign_random", "dsa_verify"];
+const DSA_HIDDEN: &[&str] = &[
+    "MlDsaParams::dsa_keygen",
+    "MlDsaParams::dsa_sign_random",
+    "MlDsaParams::dsa_verify",
+];
 
 /// Exported types whose impls need no entry of their own: the only
-/// functions they may have, and why. Any other function on them fails the
-/// test.
+/// functions they may have, as `Trait::name` (or `name` for an inherent
+/// impl), and why. Any other function on them fails the test.
 const UNAUDITED_TYPES: &[(&str, &[&str], &str)] = &[
-    ("KeyGenSeed", &["from", "zeroize", "drop"], NEWTYPE),
-    ("SigningRandomness", &["from", "zeroize", "drop"], NEWTYPE),
-    ("EncodeError", &[], ERROR),
-    ("MessageError", &["from"], ERROR),
-    ("RandError", &["from"], ERROR),
+    (
+        "KeyGenSeed",
+        &["From::from", "Zeroize::zeroize", "Drop::drop"],
+        NEWTYPE,
+    ),
+    (
+        "SigningRandomness",
+        &["From::from", "Zeroize::zeroize", "Drop::drop"],
+        NEWTYPE,
+    ),
+    ("EncodeError", &["Display::fmt"], ERROR),
+    ("MessageError", &["From::from"], ERROR),
+    ("RandError", &["From::from"], ERROR),
     ("MlKem", &[], "its Kem impl has associated types only"),
 ];
 
-/// Methods that need no entry on any type, and why.
-const UNAUDITED_METHODS: &[(&str, &str)] = &[("fmt", "Debug impls print fixed placeholders")];
+/// Trait methods that need no entry on any exported type, and why.
+const UNAUDITED_METHODS: &[(&str, &str)] =
+    &[("Debug::fmt", "Debug impls print fixed placeholders")];
+
+/// Other exported names, and why they need no entry: traits whose
+/// required methods are checked through their impls, and types with no
+/// impl beyond allowlisted derives.
+const OTHER_EXPORTS: &[(&str, &str)] = &[
+    (
+        "MlKemParams",
+        "sealed trait; its methods are checked on the markers",
+    ),
+    (
+        "MlDsaParams",
+        "sealed trait; its methods are checked on the markers",
+    ),
+    ("SignError", "error enum with derives only"),
+];
 
 /// Traits exported types may derive: the derived impls compare, copy or
 /// format byte arrays, slices, field-less enums and `PhantomData`, none of
@@ -217,9 +245,9 @@ fn takes_self(sig: &str) -> bool {
     ident(p) == "self"
 }
 
-/// Self type of an `impl` header, which may span several lines, and
-/// whether it is a trait impl.
-fn self_type(header: &str) -> (String, bool) {
+/// Self type of an `impl` header, which may span several lines, and the
+/// implemented trait's name for a trait impl.
+fn self_type(header: &str) -> (String, Option<String>) {
     let mut rest = &header["impl".len()..];
     if rest.starts_with('<') {
         let mut depth = 0;
@@ -235,11 +263,13 @@ fn self_type(header: &str) -> (String, bool) {
             }
         }
     }
-    let trait_impl = rest.rfind(" for ");
-    if let Some(i) = trait_impl {
+    let mut trait_name = None;
+    if let Some(i) = rest.rfind(" for ") {
+        let path = rest[..i].split('<').next().unwrap_or("");
+        trait_name = Some(ident(path.rsplit("::").next().unwrap_or("").trim()).to_string());
         rest = &rest[i + " for ".len()..];
     }
-    (ident(rest.trim_start()).to_string(), trait_impl.is_some())
+    (ident(rest.trim_start()).to_string(), trait_name)
 }
 
 /// Exported names with `prefix` followed by a digit: the per-set facade
@@ -292,7 +322,7 @@ fn exported_names() -> Vec<String> {
             in_use = !line.trim_end().ends_with(';');
             names.extend(line.split(',').map(|n| ident(n.trim()).to_string()));
         } else {
-            for kw in ["pub struct ", "pub enum ", "pub trait "] {
+            for kw in ["pub struct ", "pub enum ", "pub trait ", "pub mod "] {
                 if let Some(rest) = line.strip_prefix(kw) {
                     names.push(ident(rest).to_string());
                 }
@@ -333,8 +363,20 @@ fn facade_items() -> Vec<(String, String)> {
 
 struct ImplFn {
     ty: String,
+    /// The implemented trait, for a trait impl.
+    tr: Option<String>,
     name: String,
     takes_self: bool,
+}
+
+impl ImplFn {
+    /// `Trait::name` for a trait impl, `name` for an inherent one.
+    fn key(&self) -> String {
+        match &self.tr {
+            Some(tr) => format!("{tr}::{}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// Public functions of every impl block on an exported type: all functions
@@ -346,7 +388,7 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
     let mut types = Vec::new();
     for (_, src) in krabipqc_sources() {
         let mut header: Option<String> = None;
-        let mut current: Option<(String, bool)> = None;
+        let mut current: Option<(String, Option<String>)> = None;
         let mut sig: Option<(String, String)> = None;
         for line in src.lines() {
             let line = strip_comment(line);
@@ -381,6 +423,7 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
                 if line.contains('{') || line.trim_end().ends_with(';') {
                     fns.push(ImplFn {
                         ty: ty.clone(),
+                        tr: trait_impl.clone(),
                         name: std::mem::take(name),
                         takes_self: takes_self(s),
                     });
@@ -389,11 +432,12 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
                 continue;
             }
             let depth = line.len() - line.trim_start().len();
-            let public = *trait_impl || line.trim_start().starts_with("pub ");
+            let public = trait_impl.is_some() || line.trim_start().starts_with("pub ");
             if let (4, true, Some(name)) = (depth, public, fn_name(line)) {
                 if line.contains('{') || line.trim_end().ends_with(';') {
                     fns.push(ImplFn {
                         ty: ty.clone(),
+                        tr: trait_impl.clone(),
                         name: name.to_string(),
                         takes_self: takes_self(line),
                     });
@@ -595,12 +639,13 @@ fn every_public_function_has_an_audit_entry() {
     }
 
     for f in &fns {
-        if UNAUDITED_METHODS.iter().any(|(m, _)| *m == f.name) {
+        let key = f.key();
+        if UNAUDITED_METHODS.iter().any(|(m, _)| *m == key) {
             continue;
         }
         if let Some((allowed, _)) = exemption(&f.ty) {
-            if !allowed.contains(&f.name.as_str()) {
-                missing.push(format!("{}::{} (not in its exemption)", f.ty, f.name));
+            if !allowed.contains(&key.as_str()) {
+                missing.push(format!("{}: {key} (not in its exemption)", f.ty));
             }
             continue;
         }
@@ -611,6 +656,18 @@ fn every_public_function_has_an_audit_entry() {
             if !covered(&entries, f, &marker) {
                 missing.push(format!("{}<{marker}>::{}", f.ty, f.name));
             }
+        }
+    }
+
+    for name in exported_names() {
+        let known = ["ml_kem_", "ml_dsa_"]
+            .iter()
+            .any(|p| exported_sets(p).contains(&name))
+            || AUDITED_TYPES.iter().any(|(t, _)| *t == name)
+            || exemption(&name).is_some()
+            || OTHER_EXPORTS.iter().any(|(t, _)| *t == name);
+        if !known {
+            missing.push(format!("{name} (export not classified)"));
         }
     }
 
