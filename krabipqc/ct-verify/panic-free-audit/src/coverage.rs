@@ -12,45 +12,70 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const KEM_SETS: &[&str] = &["ml_kem_512", "ml_kem_768", "ml_kem_1024"];
-const DSA_SETS: &[&str] = &["ml_dsa_44", "ml_dsa_65", "ml_dsa_87"];
-const KEM_MARKERS: &[&str] = &["MlKem512", "MlKem768", "MlKem1024"];
-const DSA_MARKERS: &[&str] = &["MlDsa44", "MlDsa65", "MlDsa87"];
+/// Which parameter-set markers an audited type's entries must name.
+#[derive(Clone, Copy)]
+enum Sets {
+    Kem,
+    Dsa,
+    Unparameterized,
+}
 
-/// Exported types whose functions need audit entries, with the parameter
-/// markers an entry must name. An exported type with an impl in neither
-/// this list nor [`UNAUDITED_TYPES`] fails the test until it is classified.
-const AUDITED_TYPES: &[(&str, &[&str])] = &[
-    ("Ek", KEM_MARKERS),
-    ("Dk", KEM_MARKERS),
-    ("MlDsaSigner", DSA_MARKERS),
-    ("MlDsaVerifier", DSA_MARKERS),
-    ("MlDsaSignature", DSA_MARKERS),
-    ("PreHash", &[""]),
+/// Exported types whose functions need audit entries. An exported type
+/// with an impl that is neither here, a parameter-set marker, nor in
+/// [`UNAUDITED_TYPES`] fails the test until it is classified.
+const AUDITED_TYPES: &[(&str, Sets)] = &[
+    ("Ek", Sets::Kem),
+    ("Dk", Sets::Kem),
+    ("MlDsaSigner", Sets::Dsa),
+    ("MlDsaVerifier", Sets::Dsa),
+    ("MlDsaSignature", Sets::Dsa),
+    ("PreHash", Sets::Unparameterized),
 ];
 
 const NEWTYPE: &str = "newtype over [u8; 32] with From, Zeroize and Drop";
-const SEALED: &str = "sealed marker; its hidden methods run inside the key-type entries";
 const ERROR: &str = "error enum; its impls are Display, Error or From<EncodeError>";
+const SEALED: &str = "sealed marker; its hidden methods run inside the key-type entries";
 
-/// Exported types whose impls need no entry of their own, and why.
-const UNAUDITED_TYPES: &[(&str, &str)] = &[
-    ("KeyGenSeed", NEWTYPE),
-    ("SigningRandomness", NEWTYPE),
-    ("EncodeError", ERROR),
-    ("MessageError", ERROR),
-    ("RandError", ERROR),
-    ("MlKem", "its Kem impl has associated types only"),
-    ("MlKem512", SEALED),
-    ("MlKem768", SEALED),
-    ("MlKem1024", SEALED),
-    ("MlDsa44", SEALED),
-    ("MlDsa65", SEALED),
-    ("MlDsa87", SEALED),
+/// The sealed traits' hidden methods, which the parameter-set markers
+/// implement. Each runs inside the RustCrypto key-type entries.
+const KEM_HIDDEN: &[&str] = &[
+    "kem_keygen",
+    "kem_encaps",
+    "kem_decaps",
+    "kem_ek_validate",
+    "kem_dk_validate",
+    "kem_ek_of_dk",
+];
+const DSA_HIDDEN: &[&str] = &["dsa_keygen", "dsa_sign_random", "dsa_verify"];
+
+/// Exported types whose impls need no entry of their own: the only
+/// functions they may have, and why. Any other function on them fails the
+/// test.
+const UNAUDITED_TYPES: &[(&str, &[&str], &str)] = &[
+    ("KeyGenSeed", &["from", "zeroize", "drop"], NEWTYPE),
+    ("SigningRandomness", &["from", "zeroize", "drop"], NEWTYPE),
+    ("EncodeError", &[], ERROR),
+    ("MessageError", &["from"], ERROR),
+    ("RandError", &["from"], ERROR),
+    ("MlKem", &[], "its Kem impl has associated types only"),
 ];
 
 /// Methods that need no entry on any type, and why.
 const UNAUDITED_METHODS: &[(&str, &str)] = &[("fmt", "Debug impls print fixed placeholders")];
+
+/// Traits exported types may derive: the derived impls compare, copy or
+/// format byte arrays, slices, field-less enums and `PhantomData`, none of
+/// which panic.
+const ALLOWED_DERIVES: &[&str] = &[
+    "Clone",
+    "Copy",
+    "Debug",
+    "Default",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+];
 
 /// Provided trait methods that call the named method.
 const ALIASES: &[(&str, &str)] = &[("new", "new_from_slice")];
@@ -82,18 +107,31 @@ fn krabipqc_sources() -> Vec<(PathBuf, String)> {
     files
         .into_iter()
         .map(|p| {
-            let src = without_tests(&read(&p)).to_string();
+            let src = without_tests(&read(&p));
             (p, src)
         })
         .collect()
 }
 
 fn krabipqc_file(name: &str) -> String {
-    without_tests(&read(&crate_dir().join("../../src").join(name))).to_string()
+    without_tests(&read(&crate_dir().join("../../src").join(name)))
 }
 
-fn without_tests(src: &str) -> &str {
-    src.find("mod tests {").map_or(src, |i| &src[..i])
+/// `src` without its top-level `mod tests { .. }` block.
+fn without_tests(src: &str) -> String {
+    let mut out = String::new();
+    let mut in_tests = false;
+    for line in src.lines() {
+        if line == "mod tests {" {
+            in_tests = true;
+        } else if in_tests {
+            in_tests = line != "}";
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -204,6 +242,41 @@ fn self_type(header: &str) -> (String, bool) {
     (ident(rest.trim_start()).to_string(), trait_impl.is_some())
 }
 
+/// Exported names with `prefix` followed by a digit: the per-set facade
+/// modules (`ml_kem_`, `ml_dsa_`) and parameter-set markers (`MlKem`,
+/// `MlDsa`), so a newly exported set is covered without editing this file.
+fn exported_sets(prefix: &str) -> Vec<String> {
+    exported_names()
+        .into_iter()
+        .filter(|n| {
+            n.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect()
+}
+
+fn markers(sets: Sets) -> Vec<String> {
+    match sets {
+        Sets::Kem => exported_sets("MlKem"),
+        Sets::Dsa => exported_sets("MlDsa"),
+        Sets::Unparameterized => vec![String::new()],
+    }
+}
+
+/// The functions an unaudited type may have, and why.
+fn exemption(ty: &str) -> Option<(&'static [&'static str], &'static str)> {
+    if exported_sets("MlKem").iter().any(|m| m == ty) {
+        return Some((KEM_HIDDEN, SEALED));
+    }
+    if exported_sets("MlDsa").iter().any(|m| m == ty) {
+        return Some((DSA_HIDDEN, SEALED));
+    }
+    UNAUDITED_TYPES
+        .iter()
+        .find(|(t, _, _)| *t == ty)
+        .map(|(_, fns, why)| (*fns, *why))
+}
+
 /// Names `lib.rs` exports: its `pub use` lists and top-level `pub` items.
 fn exported_names() -> Vec<String> {
     let lib = krabipqc_file("lib.rs");
@@ -242,14 +315,15 @@ fn free_functions() -> Vec<String> {
 /// Public facade functions, as `module::name` for each parameter set.
 fn facade_items() -> Vec<(String, String)> {
     let mut items = Vec::new();
-    for (file, sets) in [("ml_kem.rs", KEM_SETS), ("ml_dsa.rs", DSA_SETS)] {
+    for (file, prefix) in [("ml_kem.rs", "ml_kem_"), ("ml_dsa.rs", "ml_dsa_")] {
+        let sets = exported_sets(prefix);
         for line in krabipqc_file(file).lines() {
             if !line.trim_start().starts_with("pub ") {
                 continue;
             }
             if let Some(name) = fn_name(line) {
-                for set in sets {
-                    items.push((set.to_string(), name.to_string()));
+                for set in &sets {
+                    items.push((set.clone(), name.to_string()));
                 }
             }
         }
@@ -332,6 +406,90 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
     (fns, types)
 }
 
+/// Provided (default-bodied) methods of exported traits, as
+/// `(trait, method)`. Required methods show up in the impls instead.
+fn provided_methods() -> Vec<(String, String)> {
+    let exported = exported_names();
+    let mut out = Vec::new();
+    for (_, src) in krabipqc_sources() {
+        let mut header: Option<String> = None;
+        let mut current: Option<String> = None;
+        let mut sig: Option<(String, String)> = None;
+        for line in src.lines() {
+            let line = strip_comment(line);
+            if let Some(h) = header.as_mut() {
+                h.push(' ');
+                h.push_str(line.trim());
+            } else if let Some(rest) = line.strip_prefix("pub trait ") {
+                header = Some(ident(rest).to_string());
+            }
+            if header.is_some() && line.contains('{') {
+                let h = header.take().unwrap();
+                let name = ident(&h).to_string();
+                current = exported.contains(&name).then_some(name);
+                continue;
+            }
+            if line == "}" {
+                current = None;
+                continue;
+            }
+            let Some(tr) = &current else { continue };
+            let done = line.contains('{') || line.trim_end().ends_with(';');
+            if let Some((name, s)) = sig.as_mut() {
+                s.push_str(line.trim());
+                if done {
+                    if line.contains('{') {
+                        out.push((tr.clone(), std::mem::take(name)));
+                    }
+                    sig = None;
+                }
+                continue;
+            }
+            let depth = line.len() - line.trim_start().len();
+            if let (4, Some(name)) = (depth, fn_name(line)) {
+                if line.contains('{') {
+                    out.push((tr.clone(), name.to_string()));
+                } else if !done {
+                    sig = Some((name.to_string(), line.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Derived traits on exported types, as `(type, trait)`.
+fn derives() -> Vec<(String, String)> {
+    let exported = exported_names();
+    let mut out = Vec::new();
+    for (_, src) in krabipqc_sources() {
+        let mut attrs = String::new();
+        let mut open = 0i32;
+        for line in src.lines() {
+            let t = strip_comment(line).trim();
+            if open > 0 || t.starts_with("#[") || line.trim_start().starts_with("///") {
+                open += t.matches('[').count() as i32 - t.matches(']').count() as i32;
+                attrs.push_str(t);
+                continue;
+            }
+            let item = ["pub struct ", "pub enum "]
+                .iter()
+                .find_map(|kw| t.strip_prefix(kw))
+                .map(ident);
+            if let Some(ty) = item.filter(|ty| exported.iter().any(|e| e == ty)) {
+                for list in attrs.split("derive(").skip(1) {
+                    let list = list.split(')').next().unwrap_or("");
+                    for d in list.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+                        out.push((ty.to_string(), d.to_string()));
+                    }
+                }
+            }
+            attrs.clear();
+        }
+    }
+    out
+}
+
 fn names(f: &ImplFn) -> Vec<&str> {
     let mut names = vec![f.name.as_str()];
     names.extend(
@@ -395,6 +553,9 @@ fn parser_sees_the_api() {
         );
     }
     assert!(types.iter().any(|t| t == "EncodeError"));
+    assert_eq!(exported_sets("ml_kem_").len(), 3);
+    assert_eq!(exported_sets("MlDsa").len(), 3);
+    assert!(derives().contains(&("PreHash".into(), "Copy".into())));
     let entries = entries();
     assert!(entries.iter().all(|e| e.contains("extern \"C\" fn")));
     assert!(entries.iter().any(|e| e.contains("audit__prehash")));
@@ -421,13 +582,12 @@ fn every_public_function_has_an_audit_entry() {
 
     let (fns, types) = impl_items();
     for ty in &types {
-        let known = AUDITED_TYPES.iter().any(|(t, _)| t == ty)
-            || UNAUDITED_TYPES.iter().any(|(t, _)| t == ty);
+        let known = AUDITED_TYPES.iter().any(|(t, _)| t == ty) || exemption(ty).is_some();
         if !known {
             missing.push(format!("{ty} (type not classified)"));
         }
     }
-    for (ty, _) in UNAUDITED_TYPES {
+    for (ty, _, _) in UNAUDITED_TYPES {
         assert!(
             types.iter().any(|t| t == ty),
             "stale exemption: {ty} has no impl"
@@ -438,13 +598,31 @@ fn every_public_function_has_an_audit_entry() {
         if UNAUDITED_METHODS.iter().any(|(m, _)| *m == f.name) {
             continue;
         }
-        let Some((_, markers)) = AUDITED_TYPES.iter().find(|(t, _)| *t == f.ty) else {
+        if let Some((allowed, _)) = exemption(&f.ty) {
+            if !allowed.contains(&f.name.as_str()) {
+                missing.push(format!("{}::{} (not in its exemption)", f.ty, f.name));
+            }
+            continue;
+        }
+        let Some((_, sets)) = AUDITED_TYPES.iter().find(|(t, _)| *t == f.ty) else {
             continue;
         };
-        for marker in *markers {
-            if !covered(&entries, f, marker) {
+        for marker in markers(*sets) {
+            if !covered(&entries, f, &marker) {
                 missing.push(format!("{}<{marker}>::{}", f.ty, f.name));
             }
+        }
+    }
+
+    for (tr, name) in provided_methods() {
+        missing.push(format!(
+            "{tr}::{name} (provided trait method not classified)"
+        ));
+    }
+
+    for (ty, d) in derives() {
+        if !ALLOWED_DERIVES.contains(&d.as_str()) {
+            missing.push(format!("{ty} derives {d} (not classified)"));
         }
     }
 
