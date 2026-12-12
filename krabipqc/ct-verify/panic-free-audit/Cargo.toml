@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.88"
 publish = false
-description = "Linker-DCE audit: confirm krabipqc's own ML-KEM keygen/encaps/decaps and ML-DSA keygen/sign/verify code synthesizes no panic symbols, with SHA3/SHAKE stubbed out (--cfg krabipqc_stub_hashing)."
+description = "Linker-DCE audit: confirm every public krabipqc entry point synthesizes no panic symbols."
 
 [lib]
 # staticlib so a cross-target build produces a `.a` that llvm-nm can
@@ -21,7 +21,8 @@ panic-handler = []
 neg-controls = []
 
 [dependencies]
-krabipqc = { path = "../..", default-features = false }
+# `acvp` adds the `M'`-level sign and verify functions to the public API.
+krabipqc = { path = "../..", default-features = false, features = ["acvp"] }
 # Traits for the RustCrypto-API entry points; same versions krabipqc uses.
 kem = { version = "0.3", default-features = false }
 signature = { version = "3", default-features = false }
