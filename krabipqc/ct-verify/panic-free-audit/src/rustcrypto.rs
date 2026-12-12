@@ -24,13 +24,11 @@ pub extern "C" fn audit__mlkem_rustcrypto_generate__512() {
 /// `TryKeyInit`, `KeyExport` and `Encapsulate` APIs.
 ///
 /// # Safety
-/// `ek_ptr` (`EK_BYTES`) must be valid.
+/// `ek_ptr` (`ek_len` B) must be valid.
 #[no_mangle]
-pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__512(
-    ek_ptr: *const [u8; ml_kem_512::EK_BYTES],
-) {
-    let ek = Array::from(black_box(unsafe { *ek_ptr }));
-    if let Ok(ek) = Ek::<MlKem512>::new(&ek) {
+pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__512(ek_ptr: *const u8, ek_len: usize) {
+    let ek = black_box(unsafe { core::slice::from_raw_parts(ek_ptr, ek_len) });
+    if let Ok(ek) = Ek::<MlKem512>::new_from_slice(ek) {
         black_box(ek.to_bytes());
         black_box(ek.encapsulate_with_rng(&mut InfallibleRng));
     }
@@ -40,15 +38,16 @@ pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__512(
 /// `TryKeyInit` and `Decapsulate` APIs.
 ///
 /// # Safety
-/// `dk_ptr` (`DK_BYTES`) and `ct_ptr` (`CT_BYTES`) must be valid.
+/// `dk_ptr` (`dk_len` B) and `ct_ptr` (`CT_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mlkem_rustcrypto_decaps__512(
-    dk_ptr: *const [u8; ml_kem_512::DK_BYTES],
+    dk_ptr: *const u8,
+    dk_len: usize,
     ct_ptr: *const [u8; ml_kem_512::CT_BYTES],
 ) {
-    let dk = Array::from(black_box(unsafe { *dk_ptr }));
+    let dk = black_box(unsafe { core::slice::from_raw_parts(dk_ptr, dk_len) });
     let ct = Array::from(black_box(unsafe { *ct_ptr }));
-    if let Ok(dk) = Dk::<MlKem512>::new(&dk) {
+    if let Ok(dk) = Dk::<MlKem512>::new_from_slice(dk) {
         black_box(dk.decapsulate(&ct));
     }
 }
@@ -66,13 +65,11 @@ pub extern "C" fn audit__mlkem_rustcrypto_generate__768() {
 /// `TryKeyInit`, `KeyExport` and `Encapsulate` APIs.
 ///
 /// # Safety
-/// `ek_ptr` (`EK_BYTES`) must be valid.
+/// `ek_ptr` (`ek_len` B) must be valid.
 #[no_mangle]
-pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__768(
-    ek_ptr: *const [u8; ml_kem_768::EK_BYTES],
-) {
-    let ek = Array::from(black_box(unsafe { *ek_ptr }));
-    if let Ok(ek) = Ek::<MlKem768>::new(&ek) {
+pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__768(ek_ptr: *const u8, ek_len: usize) {
+    let ek = black_box(unsafe { core::slice::from_raw_parts(ek_ptr, ek_len) });
+    if let Ok(ek) = Ek::<MlKem768>::new_from_slice(ek) {
         black_box(ek.to_bytes());
         black_box(ek.encapsulate_with_rng(&mut InfallibleRng));
     }
@@ -82,15 +79,16 @@ pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__768(
 /// `TryKeyInit` and `Decapsulate` APIs.
 ///
 /// # Safety
-/// `dk_ptr` (`DK_BYTES`) and `ct_ptr` (`CT_BYTES`) must be valid.
+/// `dk_ptr` (`dk_len` B) and `ct_ptr` (`CT_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mlkem_rustcrypto_decaps__768(
-    dk_ptr: *const [u8; ml_kem_768::DK_BYTES],
+    dk_ptr: *const u8,
+    dk_len: usize,
     ct_ptr: *const [u8; ml_kem_768::CT_BYTES],
 ) {
-    let dk = Array::from(black_box(unsafe { *dk_ptr }));
+    let dk = black_box(unsafe { core::slice::from_raw_parts(dk_ptr, dk_len) });
     let ct = Array::from(black_box(unsafe { *ct_ptr }));
-    if let Ok(dk) = Dk::<MlKem768>::new(&dk) {
+    if let Ok(dk) = Dk::<MlKem768>::new_from_slice(dk) {
         black_box(dk.decapsulate(&ct));
     }
 }
@@ -108,13 +106,11 @@ pub extern "C" fn audit__mlkem_rustcrypto_generate__1024() {
 /// `TryKeyInit`, `KeyExport` and `Encapsulate` APIs.
 ///
 /// # Safety
-/// `ek_ptr` (`EK_BYTES`) must be valid.
+/// `ek_ptr` (`ek_len` B) must be valid.
 #[no_mangle]
-pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__1024(
-    ek_ptr: *const [u8; ml_kem_1024::EK_BYTES],
-) {
-    let ek = Array::from(black_box(unsafe { *ek_ptr }));
-    if let Ok(ek) = Ek::<MlKem1024>::new(&ek) {
+pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__1024(ek_ptr: *const u8, ek_len: usize) {
+    let ek = black_box(unsafe { core::slice::from_raw_parts(ek_ptr, ek_len) });
+    if let Ok(ek) = Ek::<MlKem1024>::new_from_slice(ek) {
         black_box(ek.to_bytes());
         black_box(ek.encapsulate_with_rng(&mut InfallibleRng));
     }
@@ -124,15 +120,16 @@ pub unsafe extern "C" fn audit__mlkem_rustcrypto_encaps__1024(
 /// `TryKeyInit` and `Decapsulate` APIs.
 ///
 /// # Safety
-/// `dk_ptr` (`DK_BYTES`) and `ct_ptr` (`CT_BYTES`) must be valid.
+/// `dk_ptr` (`dk_len` B) and `ct_ptr` (`CT_BYTES`) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mlkem_rustcrypto_decaps__1024(
-    dk_ptr: *const [u8; ml_kem_1024::DK_BYTES],
+    dk_ptr: *const u8,
+    dk_len: usize,
     ct_ptr: *const [u8; ml_kem_1024::CT_BYTES],
 ) {
-    let dk = Array::from(black_box(unsafe { *dk_ptr }));
+    let dk = black_box(unsafe { core::slice::from_raw_parts(dk_ptr, dk_len) });
     let ct = Array::from(black_box(unsafe { *ct_ptr }));
-    if let Ok(dk) = Dk::<MlKem1024>::new(&dk) {
+    if let Ok(dk) = Dk::<MlKem1024>::new_from_slice(dk) {
         black_box(dk.decapsulate(&ct));
     }
 }
@@ -142,12 +139,13 @@ pub unsafe extern "C" fn audit__mlkem_rustcrypto_decaps__1024(
 /// and the signature conversions.
 ///
 /// # Safety
-/// `sk_ptr` / `pk_ptr` (`SK_BYTES` / `PK_BYTES`) and `m_ptr` (`m_len` B)
-/// must be valid.
+/// `sk_ptr` / `pk_ptr` / `sig_ptr` (`SK_BYTES` / `PK_BYTES` / `SIG_BYTES`)
+/// and `m_ptr` (`m_len` B) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__44(
     sk_ptr: *const [u8; ml_dsa_44::SK_BYTES],
     pk_ptr: *const [u8; ml_dsa_44::PK_BYTES],
+    sig_ptr: *const [u8; ml_dsa_44::SIG_BYTES],
     m_ptr: *const u8,
     m_len: usize,
 ) {
@@ -160,7 +158,7 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__44(
     if let Ok(sig) = signer.try_sign_with_rng(&mut OpaqueRng, m) {
         black_box(sig.as_ref());
     }
-    let sig = MlDsaSignature::<MlDsa44>::from(Array::from(black_box([0u8; ml_dsa_44::SIG_BYTES])));
+    let sig = MlDsaSignature::<MlDsa44>::from(Array::from(black_box(unsafe { *sig_ptr })));
     black_box(&sig);
 }
 
@@ -169,12 +167,13 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__44(
 /// and the signature conversions.
 ///
 /// # Safety
-/// `sk_ptr` / `pk_ptr` (`SK_BYTES` / `PK_BYTES`) and `m_ptr` (`m_len` B)
-/// must be valid.
+/// `sk_ptr` / `pk_ptr` / `sig_ptr` (`SK_BYTES` / `PK_BYTES` / `SIG_BYTES`)
+/// and `m_ptr` (`m_len` B) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__65(
     sk_ptr: *const [u8; ml_dsa_65::SK_BYTES],
     pk_ptr: *const [u8; ml_dsa_65::PK_BYTES],
+    sig_ptr: *const [u8; ml_dsa_65::SIG_BYTES],
     m_ptr: *const u8,
     m_len: usize,
 ) {
@@ -187,7 +186,7 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__65(
     if let Ok(sig) = signer.try_sign_with_rng(&mut OpaqueRng, m) {
         black_box(sig.as_ref());
     }
-    let sig = MlDsaSignature::<MlDsa65>::from(Array::from(black_box([0u8; ml_dsa_65::SIG_BYTES])));
+    let sig = MlDsaSignature::<MlDsa65>::from(Array::from(black_box(unsafe { *sig_ptr })));
     black_box(&sig);
 }
 
@@ -196,12 +195,13 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__65(
 /// and the signature conversions.
 ///
 /// # Safety
-/// `sk_ptr` / `pk_ptr` (`SK_BYTES` / `PK_BYTES`) and `m_ptr` (`m_len` B)
-/// must be valid.
+/// `sk_ptr` / `pk_ptr` / `sig_ptr` (`SK_BYTES` / `PK_BYTES` / `SIG_BYTES`)
+/// and `m_ptr` (`m_len` B) must be valid.
 #[no_mangle]
 pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__87(
     sk_ptr: *const [u8; ml_dsa_87::SK_BYTES],
     pk_ptr: *const [u8; ml_dsa_87::PK_BYTES],
+    sig_ptr: *const [u8; ml_dsa_87::SIG_BYTES],
     m_ptr: *const u8,
     m_len: usize,
 ) {
@@ -214,6 +214,6 @@ pub unsafe extern "C" fn audit__mldsa_rustcrypto_sign__87(
     if let Ok(sig) = signer.try_sign_with_rng(&mut OpaqueRng, m) {
         black_box(sig.as_ref());
     }
-    let sig = MlDsaSignature::<MlDsa87>::from(Array::from(black_box([0u8; ml_dsa_87::SIG_BYTES])));
+    let sig = MlDsaSignature::<MlDsa87>::from(Array::from(black_box(unsafe { *sig_ptr })));
     black_box(&sig);
 }

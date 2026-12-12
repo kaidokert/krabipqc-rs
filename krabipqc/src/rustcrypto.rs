@@ -109,13 +109,6 @@ pub trait MlDsaParams:
         sk: &mut Array<u8, Self::SkSize>,
     );
     #[doc(hidden)]
-    fn dsa_sign(
-        sk: &Array<u8, Self::SkSize>,
-        msg: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; 32],
-    ) -> Result<Array<u8, Self::SigSize>, crate::MessageError>;
-    #[doc(hidden)]
     fn dsa_sign_random<R: TryCryptoRng + ?Sized>(
         sk: &Array<u8, Self::SkSize>,
         msg: &[u8],
@@ -286,20 +279,6 @@ impl MlDsaParams for MlDsa44 {
     ) {
         crate::ml_dsa_44::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
-    fn dsa_sign(
-        sk: &Array<u8, Self::SkSize>,
-        msg: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; 32],
-    ) -> Result<Array<u8, Self::SigSize>, crate::MessageError> {
-        let sk_arr: &[u8; crate::ml_dsa_44::SK_BYTES] = sk.as_ref();
-        Ok(Array::from(crate::ml_dsa_44::sign(
-            sk_arr,
-            msg,
-            ctx,
-            &crate::SigningRandomness(*rnd),
-        )?))
-    }
     fn dsa_sign_random<R: TryCryptoRng + ?Sized>(
         sk: &Array<u8, Self::SkSize>,
         msg: &[u8],
@@ -335,20 +314,6 @@ impl MlDsaParams for MlDsa65 {
     ) {
         crate::ml_dsa_65::keygen_into(xi, pk.as_mut(), sk.as_mut());
     }
-    fn dsa_sign(
-        sk: &Array<u8, Self::SkSize>,
-        msg: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; 32],
-    ) -> Result<Array<u8, Self::SigSize>, crate::MessageError> {
-        let sk_arr: &[u8; crate::ml_dsa_65::SK_BYTES] = sk.as_ref();
-        Ok(Array::from(crate::ml_dsa_65::sign(
-            sk_arr,
-            msg,
-            ctx,
-            &crate::SigningRandomness(*rnd),
-        )?))
-    }
     fn dsa_sign_random<R: TryCryptoRng + ?Sized>(
         sk: &Array<u8, Self::SkSize>,
         msg: &[u8],
@@ -383,20 +348,6 @@ impl MlDsaParams for MlDsa87 {
         sk: &mut Array<u8, Self::SkSize>,
     ) {
         crate::ml_dsa_87::keygen_into(xi, pk.as_mut(), sk.as_mut());
-    }
-    fn dsa_sign(
-        sk: &Array<u8, Self::SkSize>,
-        msg: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; 32],
-    ) -> Result<Array<u8, Self::SigSize>, crate::MessageError> {
-        let sk_arr: &[u8; crate::ml_dsa_87::SK_BYTES] = sk.as_ref();
-        Ok(Array::from(crate::ml_dsa_87::sign(
-            sk_arr,
-            msg,
-            ctx,
-            &crate::SigningRandomness(*rnd),
-        )?))
     }
     fn dsa_sign_random<R: TryCryptoRng + ?Sized>(
         sk: &Array<u8, Self::SkSize>,
