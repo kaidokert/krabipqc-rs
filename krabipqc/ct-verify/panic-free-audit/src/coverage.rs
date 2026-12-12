@@ -31,7 +31,7 @@ const AUDITED_TYPES: &[(&str, &[&str])] = &[
 
 const NEWTYPE: &str = "newtype over [u8; 32] with From, Zeroize and Drop";
 const SEALED: &str = "sealed marker; its hidden methods run inside the key-type entries";
-const ERROR: &str = "error type with Display and Error impls only";
+const ERROR: &str = "error enum; its impls are Display, Error or From<EncodeError>";
 
 /// Exported types whose impls need no entry of their own, and why.
 const UNAUDITED_TYPES: &[(&str, &str)] = &[
@@ -151,14 +151,7 @@ fn fn_name(line: &str) -> Option<&str> {
     let mut t = line.trim_start();
     loop {
         let before = t;
-        for prefix in [
-            "pub(crate) ",
-            "pub ",
-            "const ",
-            "async ",
-            "unsafe ",
-            "extern \"C\" ",
-        ] {
+        for prefix in ["pub ", "const ", "async ", "unsafe ", "extern \"C\" "] {
             t = t.strip_prefix(prefix).unwrap_or(t);
         }
         if t == before {
@@ -186,8 +179,9 @@ fn takes_self(sig: &str) -> bool {
     ident(p) == "self"
 }
 
-/// Self type of an `impl` header, which may span several lines.
-fn self_type(header: &str) -> String {
+/// Self type of an `impl` header, which may span several lines, and
+/// whether it is a trait impl.
+fn self_type(header: &str) -> (String, bool) {
     let mut rest = &header["impl".len()..];
     if rest.starts_with('<') {
         let mut depth = 0;
@@ -203,10 +197,11 @@ fn self_type(header: &str) -> String {
             }
         }
     }
-    if let Some(i) = rest.rfind(" for ") {
+    let trait_impl = rest.rfind(" for ");
+    if let Some(i) = trait_impl {
         rest = &rest[i + " for ".len()..];
     }
-    ident(rest.trim_start()).to_string()
+    (ident(rest.trim_start()).to_string(), trait_impl.is_some())
 }
 
 /// Names `lib.rs` exports: its `pub use` lists and top-level `pub` items.
@@ -268,17 +263,19 @@ struct ImplFn {
     takes_self: bool,
 }
 
-/// Functions of every impl block on an exported type, plus the exported
-/// types that have any impl at all.
+/// Public functions of every impl block on an exported type: all functions
+/// of a trait impl, the `pub` ones of an inherent impl. Also returns the
+/// exported types that have any impl at all.
 fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
     let exported = exported_names();
     let mut fns = Vec::new();
     let mut types = Vec::new();
     for (_, src) in krabipqc_sources() {
         let mut header: Option<String> = None;
-        let mut current: Option<String> = None;
+        let mut current: Option<(String, bool)> = None;
         let mut sig: Option<(String, String)> = None;
         for line in src.lines() {
+            let line = strip_comment(line);
             if let Some(h) = header.as_mut() {
                 h.push(' ');
                 h.push_str(line.trim());
@@ -286,12 +283,15 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
                 header = Some(line.to_string());
             }
             if let Some(h) = header.take_if(|h| h.contains('{')) {
-                let ty = self_type(&h);
-                current = exported.contains(&ty).then_some(ty);
-                if let Some(ty) = &current {
-                    if !types.contains(ty) {
-                        types.push(ty.clone());
-                    }
+                let (ty, trait_impl) = self_type(&h);
+                if !exported.contains(&ty) {
+                    continue;
+                }
+                if !types.contains(&ty) {
+                    types.push(ty.clone());
+                }
+                if !h.trim_end().ends_with('}') {
+                    current = Some((ty, trait_impl));
                 }
                 continue;
             }
@@ -299,7 +299,9 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
                 current = None;
                 continue;
             }
-            let Some(ty) = &current else { continue };
+            let Some((ty, trait_impl)) = &current else {
+                continue;
+            };
             if let Some((name, s)) = sig.as_mut() {
                 s.push_str(line.trim());
                 if line.contains('{') || line.trim_end().ends_with(';') {
@@ -313,7 +315,8 @@ fn impl_items() -> (Vec<ImplFn>, Vec<String>) {
                 continue;
             }
             let depth = line.len() - line.trim_start().len();
-            if let (4, Some(name)) = (depth, fn_name(line)) {
+            let public = *trait_impl || line.trim_start().starts_with("pub ");
+            if let (4, true, Some(name)) = (depth, public, fn_name(line)) {
                 if line.contains('{') || line.trim_end().ends_with(';') {
                     fns.push(ImplFn {
                         ty: ty.clone(),
@@ -355,7 +358,10 @@ fn covered(entries: &[String], f: &ImplFn, marker: &str) -> bool {
             if f.takes_self {
                 vec![format!(".{n}(")]
             } else {
-                owners.iter().map(|o| format!("{o}::{n}(")).collect()
+                owners
+                    .iter()
+                    .flat_map(|o| [format!("{o}::{n}("), format!("{o}::{n}::<")])
+                    .collect()
             }
         })
         .collect();
